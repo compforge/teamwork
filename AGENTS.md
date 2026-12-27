@@ -120,7 +120,7 @@ teamwork/
 
 - [Codex](.github/workflows/codex.yml) 使用 `make verify-codex`。同步更新 `plugins/codex/plugin/.codex-plugin/plugin.json`、`plugins/codex/package.json` 和 MCP 服务版本，发布到 `dist-codex`。
 - [DSH](.github/workflows/dsh.yml) 使用 `make verify-dsh`。递增 `plugins/dsh/package.json` 的版本，通过 Git 安装测试后原子推送 `dist-dsh` 和 `gh-pages`，再部署市场索引。
-- [Claude Code](.github/workflows/claude.yml) 使用 `make verify-claude`。同步更新 `plugins/claude/package.json` 和插件清单。构建产物在 `dist/claude`，本机用 `pnpm smoke:claude` 验证 Claude Code 与本地脚本化模型的交互。
+- [Claude Code](.github/workflows/claude.yml) 使用 `make verify-claude`。同步更新 `plugins/claude/package.json` 和插件清单。`main` 的[市场清单](.claude-plugin/marketplace.json)指向 `dist-claude`，该分支根目录仅发布 `dist/claude` 的运行文件。`pnpm smoke:claude` 在隔离目录中通过临时 Git 仓库安装插件，使用本地脚本化模型验证协作。
 - 跨宿主的 ACP 测试程序放在 `plugins/acp/test/`，避免依赖另一宿主的安装目录。
 
 ## 专题文档

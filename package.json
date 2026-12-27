@@ -10,7 +10,7 @@
     "check": "tsc -b",
     "smoke": "pnpm build && node plugins/dsh/test/smoke.mjs",
     "smoke:claude": "pnpm exec tsc -b plugins/claude && pnpm --filter @compforge/teamwork-claude bundle && node plugins/claude/test/smoke.mjs",
-    "smoke:git": "pnpm build && node scripts/distribution.mjs codex && node scripts/distribution.mjs dsh"
+    "smoke:git": "pnpm build && node scripts/distribution.mjs codex && node scripts/distribution.mjs claude && node scripts/distribution.mjs dsh"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-plugin-market-index": "0.3.0-rc.4",

@@ -49,7 +49,19 @@ codex plugin list -m teamwork
 
 ### Claude Code
 
-[从源码构建](#从源码构建)后，在项目目录运行 `claude --plugin-dir /绝对路径/teamwork/dist/claude`。用 `/teamwork:teamwork` 开始协作。插件需要 Node.js 和支持 Mods 的 Claude Code，已用 Claude Code 2.1.358 验证。
+使用支持 Mods 的 Claude Code（已验证 2.1.358），并确保 PATH 中有 Node.js 24。`main` 分支上的 Git 市场会从 `dist-claude` 安装构建好的插件。
+
+```sh
+claude plugin marketplace add https://github.com/compforge/teamwork.git
+claude plugin install teamwork@teamwork
+```
+
+重启 Claude Code，在项目目录用 `/teamwork:teamwork` 开始协作。升级时执行以下命令，然后重启 Claude Code。
+
+```sh
+claude plugin marketplace update teamwork
+claude plugin update teamwork@teamwork
+```
 
 同一成员在宿主运行期间复用原生子 Agent。重启后保留 Board，成员在新会话中根据线索回查共享上下文。
 
@@ -123,6 +135,10 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm teamwork validate ./examples/patch-review
 ```
+
+### Claude Code 本地插件
+
+构建后，在项目目录运行 `claude --plugin-dir /绝对路径/teamwork/dist/claude`。如果已通过市场安装，请先禁用已安装的版本，避免重复加载。
 
 ### Codex 本地市场
 
