@@ -1,6 +1,6 @@
 import type { MessageRoute, MessageRouter } from '../board/index.js'
 import type { Message } from '../board/message.js'
-import type { BoardStore } from '../board/store.js'
+import type { PlaybookSessionStore } from '../board/store.js'
 import { PlaybookError } from '../errors.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { Observation, MessageTrigger } from '../observation/events.js'
@@ -9,7 +9,7 @@ import { membersTopic } from './controllers/board/roster.js'
 import type { BoardControllers } from './controllers/board/index.js'
 import type { Envelope } from './controllers/system.js'
 import { metadata } from './member.js'
-import type { Host } from './index.js'
+import type { SessionOptions } from './playbook-session.js'
 
 export function delegationDisabled(playbook: Playbook, role: Role) {
   return role !== playbook.leader && (playbook.config.maxMembers === 0 || role.config.maxMembers === 0)
@@ -65,17 +65,17 @@ export class Roster implements MessageRouter {
     private directory: MemberManager,
     private playbook: Playbook,
     joinedAt: string,
-    private store: BoardStore,
-    host: Host,
+    private store: PlaybookSessionStore,
+    options: SessionOptions,
     private controllers: BoardControllers,
     private record: (event: Observation, time?: string) => void,
     save: () => void,
     membership: ControllerContext['membership'],
   ) {
     this.context = {
-      host,
+      log: (event, detail) => options.log(event, detail),
       playbook: playbook.name,
-      createClient: (member, observer) => host.clients.create(member, observer),
+      createClient: (member, observer, signal) => options.clients.create(member, observer, signal),
       signal: this.signal,
       record,
       save,
@@ -93,10 +93,10 @@ export class Roster implements MessageRouter {
       {
         ...this.context,
         review: true,
-        createClient: () => host.main,
+        createClient: () => options.main,
         // Delivery cannot itself make the team busy or recursively notify a failed inbox.
         changed() {},
-        notice: (text) => host.log('leader delivery failed', text),
+        notice: (text) => options.log('leader delivery failed', text),
       },
       joinedAt,
     )
@@ -236,7 +236,7 @@ export class Roster implements MessageRouter {
    * @case id=busy-removal,desc=Leader forces removal during admission,expect=cancel only this inbox and report uncertainty
    * @link docs/board.md#移除成员
    */
-  async remove(id: string, force: boolean, activationId: string) {
+  async remove(id: string, force: boolean, bindingId: string) {
     const controller = this.get(id)
     if (controller === this.main) throw new Error('Cannot remove main')
     if (controller.busy && !force)
@@ -250,7 +250,7 @@ export class Roster implements MessageRouter {
       this.list().filter((m) => m.id !== id),
       {
         time,
-        activationId,
+        bindingId,
         zone: 'members',
         action: 'remove',
         member: id,
@@ -269,7 +269,7 @@ export class Roster implements MessageRouter {
     this.record({ type: 'member.removed', role: id, ...detail }, time)
     this.rosterChanged(role, [], [id])
     this.controllers.change('member.changed')
-    this.context.host.log(
+    this.context.log(
       'member removed',
       identity + ' phase=' + phase + ' pending=' + pending + ' force=' + force,
     )
@@ -309,7 +309,7 @@ export class Roster implements MessageRouter {
   find(id: string) {
     return this.addresses.get(id)
   }
-  restore(saved: NonNullable<ReturnType<BoardStore['restore']>>, now: string) {
+  restore(saved: NonNullable<ReturnType<PlaybookSessionStore['restore']>>, now: string) {
     for (const previous of saved.members) {
       if (!previous.joinedAt) continue
       if (previous.id === 'main') {

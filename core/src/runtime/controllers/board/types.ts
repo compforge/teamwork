@@ -1,7 +1,7 @@
 import type { Envelope, SystemMessage } from '../system.js'
 import type { BoardMember, Goal } from '../../../board/index.js'
 import type { Message } from '../../../board/message.js'
-import type { BoardStore } from '../../../board/store.js'
+import type { PlaybookSessionStore } from '../../../board/store.js'
 
 export type BoardChange =
   'roster.changed' | 'tick' | 'message.published' | 'member.changed' | 'goal.changed'
@@ -33,8 +33,8 @@ export interface ReadonlyBoard {
   readonly goals: readonly Readonly<Goal>[]
   readonly messages: {
     readonly published: readonly Publication[]
-    readonly list: BoardStore['list']
-    readonly read: BoardStore['read']
+    readonly list: PlaybookSessionStore['list']
+    readonly read: PlaybookSessionStore['read']
   }
 }
 

@@ -79,7 +79,7 @@ export function overview({
       return [
         name,
         leader ? harness : (p.harness ?? 'native'),
-        leader ? '—' : (p.backend ?? '—'),
+        leader ? harness : (p.harnessType ?? '—'),
         p.models?.join(' → ') ?? 'Default',
         p.model ?? '—',
         g.runs.length ? p.delivered : '—',
@@ -101,7 +101,7 @@ export function overview({
           [
             'Member',
             'Harness',
-            'Backend',
+            'Type',
             'Model preferences',
             'Selected model',
             'Delivered',
@@ -116,7 +116,7 @@ export function overview({
         )
       : small('No participants recorded.'),
     small(
-      'Busy time sums closed intervals reported by the backend. Read counts distinct posts returned, including lists and searches.',
+      'Busy time sums closed intervals reported by the harness. Read counts distinct posts returned, including lists and searches.',
     ),
   )
   const actions = events.filter((e) => e.type === 'leader.action')
@@ -168,12 +168,12 @@ export function overview({
       ),
     )
   const files = new Map(
-    events.filter((e) => e.type === 'playbook.activated').map((e) => [e.activationId, e.files]),
+    events.filter((e) => e.type === 'playbook.opened').map((e) => [e.bindingId, e.files]),
   )
   panel(
     'Observation coverage',
     table(
-      ['Playbook', 'Board', 'Recorded activations'],
+      ['Playbook', 'Board', 'Recorded runs'],
       groups.map((g) => [
         g.playbook,
         g.board ? button('Open Board →', () => openBoard(g)) : 'Unavailable',
@@ -186,16 +186,16 @@ export function overview({
     ...groups.flatMap((g) =>
       g.runs.map((r) =>
         detail(
-          r.activationId,
-          [g.playbook, small(date(r.started)), small(short(r.activationId))],
-          files.get(r.activationId)?.length
+          r.bindingId,
+          [g.playbook, small(date(r.started)), small(short(r.bindingId))],
+          files.get(r.bindingId)?.length
             ? table(
                 ['Effective file', 'Source', 'Layer (0 first)'],
-                files.get(r.activationId).map((f) => [f.path, f.source, f.layer]),
+                files.get(r.bindingId).map((f) => [f.path, f.source, f.layer]),
               )
             : small('File sources were not recorded.'),
           json({
-            activation: r.activationId,
+            binding: r.bindingId,
             specHash: r.specHash,
             started: r.started,
             updated: r.updated,
@@ -642,7 +642,7 @@ export function timelineWindows(first, last, ranges, work, id) {
 const eventMarkers = {
   'user.input': 'point',
   'leader.action': 'point',
-  'playbook.activated': 'point',
+  'playbook.opened': 'point',
   'playbook.closed': 'point',
   'member.failed': 'error',
   'member.delivery_failed': 'error',

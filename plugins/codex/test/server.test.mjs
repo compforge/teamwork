@@ -1,8 +1,8 @@
 import test from 'node:test'
 import { execSync } from 'node:child_process'
-import { CodexClient } from '../dist/client.js'
-import { CodexMainClient } from '../dist/main.js'
-import { summarize } from '@compforge/teamwork'
+import { CodexHarness } from '../dist/harness.js'
+import { CodexHost } from '../dist/main.js'
+import { MainClient, summarize } from '@compforge/teamwork'
 import assert from 'node:assert/strict'
 import {
   chmodSync,
@@ -21,7 +21,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 
 test('health only reads the bound Codex thread without loading turns or starting work', async () => {
-  const client = new CodexClient({ run: { role: () => ({ config: {} }) }, id: 'dev' }, '/project')
+  const client = new CodexHarness({ run: { role: () => ({ config: {} }) }, id: 'dev' }, '/project')
   const { probe, kind } = client.probes[0]
   assert.equal(kind, 'health')
   const signal = new AbortController().signal
@@ -49,7 +49,7 @@ test('Codex counts quiet checks, ignoring sleep and activity from other turns', 
   const updates = []
   const started = Promise.withResolvers()
   const run = { role: () => ({ config: {} }), released: t.mock.fn() }
-  const client = new CodexClient({ run, id: 'developer' }, '/project')
+  const client = new CodexHarness({ run, id: 'developer' }, '/project')
   // Exercise the driver with a bound App Server and manually advance its periodic checks.
   client.threadId = 'thread'
   client.server = {
@@ -94,7 +94,7 @@ test('Codex counts quiet checks, ignoring sleep and activity from other turns', 
 
 test('Main keeps only the latest due heartbeat per team and drains before idle', async () => {
   const due = new Set(['a', 'b'])
-  const main = new CodexMainClient((name) => due.has(name))
+  const main = new CodexHost((name) => due.has(name))
   const signal = new AbortController().signal
   for (const [playbook, input] of [
     ['a', 'old'],
@@ -117,11 +117,12 @@ test('Main keeps only the latest due heartbeat per team and drains before idle',
 })
 
 test('Main drops only expired idle notices before blocking and after a wakeup', async () => {
-  const main = new CodexMainClient(() => false)
+  const main = new CodexHost(() => false)
   const signal = new AbortController().signal
   const busy = () => true
+  const client = new MainClient(main)
   const send = (playbook, input, idleSignal) =>
-    main.run({ playbook, input, idleSignal, signal, heartbeat: false, deliveryId: input })
+    client.run({ playbook, input, idleSignal, signal, heartbeat: false, deliveryId: input })
   const old = new AbortController()
   await send('a', 'old idle', old.signal)
   old.abort()
@@ -149,7 +150,7 @@ test('Main drops only expired idle notices before blocking and after a wakeup', 
 
 test('expired idle wakeups do not reset the wait deadline', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const main = new CodexMainClient(() => false)
+  const main = new CodexHost(() => false)
   const signal = new AbortController().signal
   const waiting = main.wait({ seconds: 45, signal, busy: () => true })
   t.mock.timers.tick(44_000)
@@ -278,7 +279,7 @@ test('Codex opens one layered Playbook by name and reports the files in use', as
   )
 })
 
-test('A clipped activation can recover full layered instructions without changing the Board', async (t) => {
+test('A clipped response can recover full layered instructions without changing the Board', async (t) => {
   const { call, initialGoal } = await connect(t)
   const cwd = join(initialGoal.cwd, 'project')
   const authority = join(cwd, '.agents/playbooks/patch-review/authority')
@@ -317,7 +318,7 @@ test(
     assert.match(first.instructions, /wait_updates/)
     await assert.rejects(call('read_members', {}, 'other'), /No Teamwork session/)
     const second = await call('write_goal', initialGoal, 'other')
-    assert.notEqual(first.activation, second.activation)
+    assert.notEqual(first.goal.id, second.goal.id)
     assert.equal('native' in first, false)
     assert.deepEqual(
       (await call('read_members')).members.map((m) => m.id),
@@ -344,8 +345,8 @@ test(
     )
     for (const sender of ['developer', 'system:loop'])
       await assert.rejects(call('post_message', { sender, content: 'forged' }))
-    assert.equal((await call('read_members')).activation, first.activation)
-    assert.equal((await call('read_members', {}, 'other')).activation, second.activation)
+    assert.ok(!('activation' in (await call('read_members'))))
+    assert.ok(!('activation' in (await call('read_members', {}, 'other'))))
     assert.deepEqual((await call('wait_updates', {}, 'other')).status, 'idle')
   },
 )
@@ -434,7 +435,7 @@ test(
     assert.deepEqual(pending, { status: 'timeout' })
     assert.deepEqual(await call('wait_updates', { seconds: 1 }), pending)
     assert.equal((await call('read_members')).members[1].phase, 'running')
-    assert.equal((await call('read_members')).activation, first.activation)
+    assert.ok(!('activation' in (await call('read_members'))))
     const interrupted = assert.rejects(call('wait_updates'), /closed|not connected/i)
     await call.close()
     await interrupted
@@ -803,7 +804,7 @@ test('the Board survives a Codex process restart with observation off', async (t
   })
   assert.equal(reopened.goal.id, first.goal.id)
   assert.equal(reopened.goal.createdAt, first.goal.createdAt)
-  assert.notEqual(reopened.activation, first.activation)
+  assert.ok(!('activation' in reopened))
   assert.deepEqual(
     (await other.call('read_goals')).goals.map((g) => g.text),
     ['Check dates'],
@@ -1356,10 +1357,10 @@ test(
       const result = await drain(call)
       const members = result.members.slice(1)
       assert.deepEqual(
-        members.map((m) => [m.harness, m.harnessType, m.backend, m.model, m.lastResult]),
+        members.map((m) => [m.harness, m.harnessType, m.model, m.lastResult]),
         [
-          ['codex', 'codex', 'codex-app-server', 'fast', 'Verified'],
-          ['second', 'codex', 'codex-app-server', 'fast', 'Verified'],
+          ['codex', 'codex', 'fast', 'Verified'],
+          ['second', 'codex', 'fast', 'Verified'],
         ],
       )
       assert.doesNotMatch(JSON.stringify(result), /CODEX_HOME|private-marker|fingerprint/)
@@ -1449,7 +1450,7 @@ test(
     const member = state.members.find((m) => m.id === 'developer')
     assert.equal(member.harness, 'dsh', JSON.stringify(state))
     assert.equal(member.harnessType, 'dsh')
-    assert.equal(member.backend, 'acp')
+    assert.ok(!('backend' in member))
     assert.equal(
       (await call('read_messages', { receiver: 'main', kind: 'answer' })).messages[0]?.preview,
       'checked',

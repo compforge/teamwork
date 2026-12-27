@@ -1,17 +1,29 @@
-import { MainClient, type Notice, type WaitInput, type WaitResult } from '@compforge/teamwork'
+import type { Host, ClientInput } from '@compforge/teamwork'
+interface WaitInput {
+  signal: AbortSignal
+  seconds: number
+  busy(): boolean
+}
 
-export class CodexMainClient extends MainClient {
+interface Notice {
+  playbook: string
+  text: string
+}
+
+type WaitResult = { status: 'updated'; notices: Notice[] } | { status: 'idle' | 'timeout' }
+
+export class CodexHost implements Host {
   private readonly notices: { notice: Notice; idleSignal?: AbortSignal }[] = []
   private readonly heartbeat = new Map<string, string>()
   private wake?: () => void
   private closed = false
 
-  constructor(private readonly reminderDue: (playbook: string) => boolean) {
-    super(({ playbook, input, heartbeat, idleSignal }) => {
-      if (heartbeat) this.heartbeat.set(playbook, input)
-      else this.notices.push({ notice: { playbook, text: input }, idleSignal })
-      this.wake?.()
-    })
+  constructor(private readonly reminderDue: (playbook: string) => boolean) {}
+  async run({ playbook, input, heartbeat, idleSignal, signal }: ClientInput) {
+    signal.throwIfAborted()
+    if (heartbeat) this.heartbeat.set(playbook, input)
+    else this.notices.push({ notice: { playbook, text: input }, idleSignal })
+    this.wake?.()
   }
   private hasUpdates() {
     return (
@@ -23,7 +35,7 @@ export class CodexMainClient extends MainClient {
    * @case id=stale-idle,desc=work resumes after an idle wakeup,expect=keep waiting within the original timeout
    * @link docs/harness.md#codex-leader
    */
-  override async wait({ signal, seconds, busy }: WaitInput): Promise<WaitResult> {
+  async wait({ signal, seconds, busy }: WaitInput): Promise<WaitResult> {
     signal.throwIfAborted()
     if (this.wake) throw new Error('A wait_updates call is already pending for this Main Session')
     if (seconds > 0 && !this.hasUpdates() && busy()) {
@@ -61,7 +73,7 @@ export class CodexMainClient extends MainClient {
     return { status: busy() ? 'timeout' : 'idle' }
   }
 
-  override async close() {
+  async close() {
     this.closed = true
     this.wake?.()
   }

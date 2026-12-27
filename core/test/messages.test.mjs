@@ -1,12 +1,11 @@
 import { ClientRegistry } from '../dist/index.js'
-import { ScriptedClients } from './clients.mjs'
+import { ScriptedClients, testMain } from './clients.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
-  MainClient,
   loadPlaybook,
-  BoardBinding,
+  PlaybookSession,
   guidance,
   summarize,
   ExecutionUnconfirmed,
@@ -22,7 +21,7 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
   const calls = [],
     notices = [],
     events = []
-  const run = new BoardBinding(playbook, 'ship', {
+  const run = new PlaybookSession(playbook, 'ship', {
     clients: new ScriptedClients(({ metadata: { id } }) => ({
       async close() {},
       steer,
@@ -31,7 +30,7 @@ async function team(t, work = async () => 'ok', configure = () => {}, steer) {
         return work(id, input)
       },
     })),
-    main: new MainClient(({ input }) => notices.push(input)),
+    main: testMain(({ input }) => notices.push(input)),
     observe: (e) => events.push(e),
     log() {},
   })
@@ -256,8 +255,8 @@ test('FIFO waits for admission only, even while a backend stays busy', async (t)
   const calls = [],
     events = []
   const gate = Promise.withResolvers()
-  const run = new BoardBinding(playbook, 'Goal', {
-    main: new MainClient(() => {}),
+  const run = new PlaybookSession(playbook, 'Goal', {
+    main: testMain(),
     log() {},
     observe: (e) => events.push(e),
     clients: new ClientRegistry((member, observer) => ({
@@ -607,9 +606,9 @@ test('one member reuses a client across messages and closes it once', async (t) 
       },
     }
   })
-  const run = new BoardBinding(playbook, 'ship', {
+  const run = new PlaybookSession(playbook, 'ship', {
     clients,
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   t.after(() => run.close())
@@ -672,12 +671,12 @@ test('exit aborts each live client before closing it and isolates cleanup failur
       },
     }
   })
-  const run = new BoardBinding(playbook, 'ship', {
+  const run = new PlaybookSession(playbook, 'ship', {
     clients,
     log(event, detail) {
       if (event === 'client close failed') failures.push(detail)
     },
-    main: new MainClient(() => {}),
+    main: testMain(),
   })
   t.after(() => run.close())
   run.sendMessage('main', { receivers: ['developer@api', 'developer@ui'], content: 'work' })
@@ -783,9 +782,9 @@ test('late plugin activity cannot overwrite a new input', async (t) => {
     directory: 'examples/patch-review',
   })
   const turns = []
-  const run = new BoardBinding(p, 'receipts', {
+  const run = new PlaybookSession(p, 'receipts', {
     log() {},
-    main: new MainClient(() => {}),
+    main: testMain(),
     clients: new ScriptedClients((member) => ({
       async close() {},
       run(input) {

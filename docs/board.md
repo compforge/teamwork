@@ -4,7 +4,9 @@
 
 ## 定义与作用域
 
-同一个 Main Session 内，一个 Playbook 名对应一块 Board。宿主用 Harness 名和主会话 ID 标识会话。两段对话即使使用同一份工作区和 Playbook，也各自保留记录。
+一个 [PlaybookSession](../core/src/runtime/playbook-session.ts) 表示一支团队的协作上下文，包含一块 Board（成员、目标、消息）和各成员的 [Session](../core/src/runtime/session.ts)，其中 `main` 使用宿主已有的 HostSession。普通成员按需创建或恢复会话。多个团队可以共用一个 HostSession，各自保留独立的 Board 和普通成员会话。
+
+约定以 `main` 的会话 ID 称呼 PlaybookSession。在存储和查询时，用宿主名称、主会话 ID 和 Playbook 名共同定位团队。首次 `post_message` 或 `write_goal` 直接创建或恢复上下文，无需单独激活。关闭后重新打开仍可延续同一团队，运行期间的工具授权和待处理输入随绑定结束而失效。
 
 [加载器](../core/src/loader/files.ts) 从工作目录向上查找 `.agents/playbooks/<name>`，到最近的 Git 根目录为止，最后查找 `~/.agents/playbooks/<name>`。Git 根目录包含以 `.git` 文件标识的 worktree。Git 之外只查工作目录和用户目录。
 
@@ -87,7 +89,7 @@ post_message({ topic: "reviews.changes_requested", task: "csv", content: "请补
 
 ## 消息路由
 
-[Leader 入口](../plugins/acp/src/leader.ts) 先确定唯一 Board，再由 [Roster](../core/src/runtime/manager.ts) 解析本地地址并计算接收者。[Board](../core/src/board/index.ts) 保存消息后才投递。混合多个团队的目标地址会在发布前失败。
+[Leader 入口](../plugins/shared/src/leader.ts) 先确定唯一 Board，再由 [Roster](../core/src/runtime/manager.ts) 解析本地地址并计算接收者。[Board](../core/src/board/index.ts) 保存消息后才投递。混合多个团队的目标地址会在发布前失败。
 
 1. **直接投递**。发给 `developer` 表示选择角色。优先选择任务负责人，其次选择首位成员。角色无人且有名额时，任何成员都可以通过角色地址触发首次分配。也可以发给 `main` 或已有的 `developer@api`。只有 Leader 能主动创建新的具名成员。
 2. **订阅**。在 `PLAYBOOK.md` 或 `ROLE.md` 的 front matter 中通过 `watch` 声明关注的主题。某角色已有直接收件人时，该角色的订阅已满足。其他命中的角色分别选出收件人。排除发送人，按成员去重，直接投递优先。
@@ -141,7 +143,7 @@ Board Controller 从 Leader 的视角观察协作。每当相关数据变化或�
 
 ### 注册和调度
 
-一个 Main Session 使用一个 [BoardManager](../core/src/runtime/board-manager.ts)。在打开 Board 前通过 `teamwork.boards.register({ name, create, triggers })` 注册工厂。[内置注册表](../core/src/runtime/controllers/board/index.ts) 也是扩展入口。每个 BoardBinding 各自创建实例，关闭时丢弃窗口和待处理事件。恢复 Board 会保留消息历史，新实例只接收本次运行中新发布的帖子。
+一个 Main Session 使用一个 [PlaybookSessionManager](../core/src/runtime/playbook-session-manager.ts)。在打开 Board 前通过 `teamwork.sessions.register({ name, create, triggers })` 注册工厂。[内置注册表](../core/src/runtime/controllers/board/index.ts) 也是扩展入口。每个 PlaybookSession 各自创建实例，关闭时丢弃窗口和待处理事件。恢复 Board 会保留消息历史，新实例只接收本次运行中新发布的帖子。
 
 [reconcile(board, now)](../core/src/runtime/controllers/board/types.ts) 同步读取当前 Board，返回待更新的成员状态或待发送的消息。当前只有 SilenceController 可以标记 `Silent`。省略 `triggers` 时，成员状态变化、目标变更、消息发布、时钟推进都可触发。也可只选择 `roster.changed`、`member.changed`、`goal.changed`、`message.published`、`tick` 中的几项。Main 的通知收件箱不触发成员调谐。
 
@@ -157,19 +159,19 @@ Board Controller 的提醒沿用 `kind: "message"`。运行时根据控制器注
 
 首次分配、增员和移除都会生成变更。同一次发帖为同一岗位分配多人时只通知一次。原任务先入 Board，随后 `system:roster` 发布 `kind: message` 的共享帖子，正文包含岗位、人数变化、新增和移除的 ID 及变更后的名单。帖子通过普通订阅路由投递，可以用 `read_messages` 查询。订阅者应查阅当前名单和任务，再决定是否介入。岗位订阅自身变更时，最后一位成员离开后的通知不会为该岗位重新分配成员。
 
-成员的忙闲、故障、探测和 Backend 重连不改变名单。恢复 Board 和关闭整个绑定也不产生变更通知。
+成员的忙闲、故障、探测和 Harness 重连不改变名单。恢复 Board 和关闭整个绑定也不产生变更通知。
 
 ### SilenceController
 
-1. 从普通成员开始忙碌和最近一次 Backend 活动中取较晚的时间。持续 10 分钟没有新活动，SilenceController 标记 `Silent=True`。此时 `Responsive=Unknown`，原因是 `NoRecentActivity`。
+1. 从普通成员开始忙碌和最近一次 Harness 活动中取较晚的时间。持续 10 分钟没有新活动，SilenceController 标记 `Silent=True`。此时 `Responsive=Unknown`，原因是 `NoRecentActivity`。
 2. Member Controller 按 `kind` 选择已有 Client 的 [`health` 探测](member.md#probe)，把结果写入 `Healthy`。SilenceController 只等待本次健康检查，其他探测互不阻塞。
 3. 若 `Healthy=True`，继续观察。持续 30 分钟仍在忙碌且没有新活动，才向 Leader 发 `system:silence`。若没有健康探测能力，或结果为 `False`、`Unknown`，在第 2 步后就提醒。每段连续沉默最多提醒一次。
 
-主机休眠也会使两次活动记录相隔很久。Leader 应用 `read_members` 核实当前状态，检查已有副作用，避免仅凭沉默接管或重新分派。探测不改变 Backend 的停滞判定。Heartbeat 独立检查成员是否汇报进展及 Leader 是否复查。
+主机休眠也会使两次活动记录相隔很久。Leader 应用 `read_members` 核实当前状态，检查已有副作用，避免仅凭沉默接管或重新分派。探测不改变 Harness 的停滞判定。Heartbeat 独立检查成员是否汇报进展及 Leader 是否复查。
 
 ### Heartbeat
 
-同一 BoardManager 的活跃 Board 共享一个时钟，每 30 秒检查一次。检查本身不调用模型。提醒间隔为 10 分钟。
+同一 PlaybookSessionManager 的活跃 Board 共享一个时钟，每 30 秒检查一次。检查本身不调用模型。提醒间隔为 10 分钟。
 
 - 普通成员持续忙碌时，长时间未报告进展才需要提醒。通过 `kind: "progress"` 报告进度。读取 Board、连接保活不会推迟提醒。
 - 同一个待发提醒会合并。收到进展或成员空闲会清理待发提醒，延迟送达后重新计时。Codex 和 ACP 借下一次 Teamwork 工具响应带回提醒，DSH 可在下一步前交付。
@@ -185,6 +187,6 @@ Board Controller 的提醒沿用 `kind: "message"`。运行时根据控制器注
 
 ## 持久化与恢复
 
-[BoardStore](../core/src/board/store.ts) 将数据写到 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。一块 Board 同时只有一个宿主写入，Inspector 读取已提交快照。关闭观测不影响共享内容和操作历史的保存。
+[PlaybookSessionStore](../core/src/board/store.ts) 将数据写到 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。一块 Board 同时只有一个宿主写入，Inspector 读取已提交快照。关闭观测不影响共享内容和操作历史的保存。
 
 宿主重启后，`playbook_list` 的 `boards` 列出已有 Board。读取快照不会启动成员。新绑定按当前定义和容量恢复已加入的成员，未加入的预留名额释放。目标、消息和私有会话引用可以延续。队列、执行授权和待发通知只属于当次绑定。历史消息不会重新触发订阅。恢复工作前先核对目标、成员、消息和实际产物。

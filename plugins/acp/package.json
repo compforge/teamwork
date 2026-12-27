@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
+    "@compforge/teamwork-shared": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
     "acpx": "~0.27.2",
     "zod": "^4.6.7"

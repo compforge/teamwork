@@ -1,4 +1,4 @@
-import { memberClient, type Backend, type BackendInput } from './inbox.js'
+import { memberClient, ModelPreferences, type PluginHarnessConfig } from '@compforge/teamwork-shared'
 import { randomUUID } from 'node:crypto'
 import {
   createAcpRuntime,
@@ -12,41 +12,37 @@ import {
 import {
   ExecutionUnconfirmed,
   guidance,
-  type BoardBinding,
+  type PlaybookSession,
   type Seat,
+  type Harness,
+  type HarnessInput,
   type ClientRegistry,
-  type ResolvedHarness,
 } from '@compforge/teamwork'
-import { ModelPreferences } from './models.js'
 import { serveMember } from './mcp.js'
 
-export { ModelPreferences, memberClient, type Backend, type BackendInput }
-
 export { installedAdapters } from './harnesses.js'
-export { leaderTools, LeaderBoards } from './leader.js'
-export { messageTools } from './messages.js'
 export { output, memberOutput } from './mcp.js'
 
 class MemberError extends Error {}
 
 type Dispatch = (
-  turn: BackendInput,
+  turn: HarnessInput,
   execute: (cwd: string, signal: AbortSignal) => Promise<string>,
 ) => Promise<string>
 
 /** Resolve external roles when the Board opens. The host retains its own execution and cancellation boundary. */
 export function registerAcpClients(
   clients: ClientRegistry,
-  harnesses: ReadonlyMap<string, ResolvedHarness>,
-  run: BoardBinding,
+  harnesses: ReadonlyMap<string, PluginHarnessConfig>,
+  run: PlaybookSession,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
 ) {
   for (const [roleId, harness] of harnesses) {
-    if (harness.backend !== 'acp') continue
+    if (harness.native) continue
     clients.register(
       run.playbook.roles.get(roleId)!.identity,
-      ({ metadata: { id }, spec: { role }, signal }, observer) => {
+      ({ metadata: { id }, spec: { role } }, observer, signal) => {
         const skills = role.skills.length
           ? 'Check your own skill catalog for ' +
             role.skills.join(', ') +
@@ -96,7 +92,7 @@ async function selectModel(
 async function connect(
   seat: Seat,
   cwd: string,
-  harness: Extract<ResolvedHarness, { backend: 'acp' }>,
+  harness: Extract<PluginHarnessConfig, { native: false }>,
   onError: (error: unknown) => void,
   signal: AbortSignal,
   preferences: ModelPreferences,
@@ -143,7 +139,7 @@ async function connect(
       const open = (resumeSessionId?: string) =>
         acp.ensureSession({
           resumeSessionId,
-          sessionKey: seat.run.id + '-' + seat.id,
+          sessionKey: seat.run.bindingId + '-' + seat.id,
           agent: 'teamwork',
           mode: 'persistent',
         })
@@ -189,7 +185,7 @@ async function connect(
             deadline.removeEventListener('abort', expire)
           }
         },
-        async invoke(text: string, signal: AbortSignal, input: BackendInput) {
+        async invoke(text: string, signal: AbortSignal, input: HarnessInput) {
           signal.throwIfAborted()
           const turn = acp.startTurn({
             handle,
@@ -250,18 +246,18 @@ export function diagnostic(error: unknown) {
 // The host owns each turn's cancellation signal. Only the connection survives between turns.
 function acpClient(
   seat: Seat,
-  harness: Extract<ResolvedHarness, { backend: 'acp' }>,
+  harness: Extract<PluginHarnessConfig, { native: false }>,
   skills: string,
   onError: (error: unknown) => void,
   dispatch: Dispatch,
-): Backend {
+): Harness {
   const { run, id } = seat
   const preferences = new ModelPreferences(run.role(id).config.models)
   let session: { cwd: string; connection: Promise<Connection> } | undefined
   let steering: ((text: string) => Promise<boolean>) | undefined
   let closing: Promise<void> | undefined
 
-  async function execute(turn: BackendInput, cwd: string, signal: AbortSignal) {
+  async function execute(turn: HarnessInput, cwd: string, signal: AbortSignal) {
     signal.throwIfAborted()
     const first = !session
     session ??= { cwd, connection: connect(seat, cwd, harness, onError, signal, preferences) }

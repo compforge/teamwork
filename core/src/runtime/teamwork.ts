@@ -1,53 +1,55 @@
-import { BoardBinding, type Host } from './index.js'
+import { PlaybookSession, type SessionOptions } from './playbook-session.js'
 import type { ClientRegistry, MainClient } from './client.js'
 import { MemberManager } from './manager.js'
 import type { Playbook } from '../loader/index.js'
-import { BoardManager } from './board-manager.js'
-import type { BoardScope } from '../board/store.js'
+import { PlaybookSessionManager } from './playbook-session-manager.js'
+import type { HostSessionRef } from '../board/store.js'
+import type { HostSession } from './session.js'
 import type { MessageInput } from '../board/message.js'
 
 /** Session-wide indexes share no live bindings with another Main Session.
  * @case id=namespaces,desc=two teams share role and topic names,expect=independent clients and queues
  */
 export class Teamwork {
-  readonly boards: BoardManager
+  readonly hostSession?: HostSession
+  readonly sessions: PlaybookSessionManager
   readonly members = new MemberManager()
   private closing?: Promise<void>
   constructor(
     readonly clients: ClientRegistry,
     readonly main: MainClient,
-    readonly scope?: BoardScope,
+    readonly scope?: HostSessionRef,
   ) {
-    this.boards = new BoardManager(scope)
+    if (scope) this.hostSession = { id: scope.session, harness: scope.harness, host: main.host }
+    this.sessions = new PlaybookSessionManager(scope)
   }
   get closed() {
     return !!this.closing
   }
-  open(playbook: Playbook, host: Omit<Host, 'clients' | 'main'>, goal?: string) {
+  open(
+    playbook: Playbook,
+    options: Omit<SessionOptions, 'clients' | 'main' | 'hostSession'>,
+    goal?: string,
+  ) {
     if (this.closed) throw new Error('Teamwork session closed')
-    const existing = this.boards.get(playbook.name)
+    const existing = this.sessions.get(playbook.name)
     if (existing) return existing
-    return new BoardBinding(
+    return new PlaybookSession(
       playbook,
       goal,
-      { ...host, clients: this.clients, main: this.main },
+      { ...options, hostSession: this.hostSession, clients: this.clients, main: this.main },
       this.scope,
       this.members,
-      this.boards,
+      this.sessions,
     )
   }
-  wait(signal: AbortSignal, seconds: number) {
-    if (this.closed) throw new Error('Main session closed')
-    return this.main.wait({
-      signal,
-      seconds,
-      busy: () => Array.from(this.boards.values()).some((board) => board.busy),
-    })
+  get busy() {
+    return Array.from(this.sessions.values()).some((session) => session.busy)
   }
   close(reason = 'shutdown') {
     this.closing ??= Promise.all([
       this.main.close(),
-      ...Array.from(this.boards.values(), (b) => b.close(reason)),
+      ...Array.from(this.sessions.values(), (b) => b.close(reason)),
     ]).then(() => {})
     return this.closing
   }

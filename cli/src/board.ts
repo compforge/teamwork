@@ -50,7 +50,6 @@ export function messagesMarkdown(
             ...(m.harness
               ? [
                   'Harness ' + m.harness + ' (' + m.harnessType + ')',
-                  'Backend ' + m.backend,
                   ...(m.model ? ['Model ' + m.model] : []),
                 ]
               : []),
@@ -109,7 +108,7 @@ export function historyMarkdown(board: BoardSnapshot, operations: BoardSnapshot[
     lines.push(
       '### ' + [op.time, op.identity, op.role, op.zone, op.action].join(' · '),
       '',
-      'Activation ' + op.activationId,
+      'Binding ' + op.bindingId,
       '',
     )
     if (op.detail !== undefined) lines.push(...literal(op.detail))

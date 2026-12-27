@@ -135,7 +135,7 @@ export function codexContext(homes: Map<string, string>) {
       if (!starts.has(id)) starts.set(id, Date.parse(time))
       groups.set(home, starts)
     }
-    const first = events.find((e) => e.type === 'playbook.activated')
+    const first = events.find((e) => e.type === 'playbook.opened')
     const mainHome = first?.codexHomeId ?? fallback
     const mainStart = events[0]!.time
     include(mainHome, main, mainStart)

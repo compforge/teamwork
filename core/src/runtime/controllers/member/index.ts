@@ -26,10 +26,9 @@ import {
 } from '../../client.js'
 import { MemberProbes } from './probe.js'
 import { MessageSource } from '../source.js'
-import type { Host } from '../../index.js'
 
 export interface ControllerContext {
-  host: Host
+  log(event: string, detail: string): void
   playbook: string
   createClient: ClientFactory
   review?: boolean
@@ -48,6 +47,7 @@ export interface ControllerContext {
 
 // A Member Controller advances one member's work in FIFO order. The host drives Main's turns.
 export class MemberController {
+  private readonly signal: AbortSignal
   readonly member: Member
   private reviewedAt?: string
   private reminder?: Envelope
@@ -89,9 +89,9 @@ export class MemberController {
         queueMicrotask(() => void this.drain())
       }
     })
+    this.signal = AbortSignal.any([ctx.signal, this.abort.signal])
     const controller = this
     this.member = Object.freeze({
-      signal: AbortSignal.any([ctx.signal, this.abort.signal]),
       metadata,
       spec: Object.freeze({ role }),
       get status() {
@@ -124,10 +124,11 @@ export class MemberController {
     this.probes?.cancelAll()
     this.expireReminder()
     try {
-      await this.client?.close()
+      // Main is shared across all Playbook sessions. Only Teamwork can close its host.
+      if (this.id !== 'main') await this.client?.close()
       return true
     } catch (error) {
-      this.ctx.host.log(
+      this.ctx.log(
         'client close failed',
         this.id + ' ' + (error instanceof Error ? error.name : 'unknown'),
       )
@@ -186,7 +187,7 @@ export class MemberController {
   private registerProbes() {
     if (!this.probes && this.client?.probes?.length)
       this.probes = new MemberProbes(this.client.probes, (kind) =>
-        this.ctx.host.log('invalid probe', this.id + ' ' + kind),
+        this.ctx.log('invalid probe', this.id + ' ' + kind),
       )
   }
   bind(binding?: MemberBinding) {
@@ -200,7 +201,6 @@ export class MemberController {
       this.probes = undefined
       delete this.state.harness
       delete this.state.harnessType
-      delete this.state.backend
       delete this.state.model
     }
     this.ctx.changed()
@@ -301,7 +301,7 @@ export class MemberController {
       else delete value.message
       if (changed) {
         this.ctx.record({ type: 'member.probed', role: this.id, kind, condition: { ...value } }, time)
-        this.ctx.host.log('probe', [this.id, kind, type, value.status, value.reason].join(' '))
+        this.ctx.log('probe', [this.id, kind, type, value.status, value.reason].join(' '))
       }
       this.ctx.save()
       this.ctx.changed()
@@ -315,7 +315,7 @@ export class MemberController {
   }
 
   private get stopped() {
-    return this.member.signal.aborted || this.faulted
+    return this.signal.aborted || this.faulted
   }
 
   private readonly observer: MemberObserver = {
@@ -383,7 +383,7 @@ export class MemberController {
         this.ctx.record({ type: 'member.faulted', role: this.id, faultId, reason }, time)
       }
       this.ctx.record({ type: 'member.failed', role: this.id, detail: this.failure })
-      this.ctx.host.log('failed', this.id + ' ' + this.failure)
+      this.ctx.log('failed', this.id + ' ' + this.failure)
       this.ctx.notice(this.id + ' failed: ' + this.failure + '. Inspect read_members before continuing.')
       this.ctx.save()
       this.ctx.changed()
@@ -408,7 +408,7 @@ export class MemberController {
    */
   private async drain() {
     const { playbook } = this.ctx
-    const { signal } = this.member
+    const { signal } = this
     const queue = this.source.queue
     while (!this.stopped && queue.length) {
       const { id: deliveryId, trigger, task, text: input, idleSignal } = queue.head!
@@ -417,7 +417,7 @@ export class MemberController {
       const role = this.id
       try {
         if (!this.client) {
-          this.client = this.ctx.createClient(this.member, this.observer)
+          this.client = this.ctx.createClient(this.member, this.observer, signal)
           this.registerProbes()
         }
         await this.client[method]({
@@ -463,7 +463,7 @@ export class MemberController {
           time,
         )
       this.ctx.membership(this, 'deliver', time, { deliveryId, method, postId })
-      this.ctx.host.log('delivered', role + ' ' + method + ' delivery=' + deliveryId)
+      this.ctx.log('delivered', role + ' ' + method + ' delivery=' + deliveryId)
     }
     this.draining = false
   }

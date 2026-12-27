@@ -1,11 +1,11 @@
-import type { BoardBinding } from './index.js'
-import { listBoards, readBoardState, type BoardScope } from '../board/store.js'
+import type { PlaybookSession } from './playbook-session.js'
+import { listBoards, readBoardState, type HostSessionRef } from '../board/store.js'
 import { builtins } from './controllers/board/index.js'
 import type { ControllerRegistration } from './controllers/board/types.js'
 
 /** A directory read never acquires the SQLite writer or starts a client. */
-export class BoardManager {
-  private readonly live = new Map<string, BoardBinding>()
+export class PlaybookSessionManager {
+  private readonly live = new Map<string, PlaybookSession>()
   private timer?: ReturnType<typeof setInterval>
   private readonly registrations = [...builtins]
 
@@ -20,7 +20,7 @@ export class BoardManager {
     return this.registrations.values()
   }
 
-  constructor(private readonly scope?: BoardScope) {}
+  constructor(private readonly scope?: HostSessionRef) {}
   get(name: string) {
     return this.live.get(name)
   }
@@ -34,7 +34,7 @@ export class BoardManager {
   snapshot(name: string) {
     if (this.scope) return readBoardState(this.scope, name)
   }
-  add(binding: BoardBinding) {
+  add(binding: PlaybookSession) {
     this.live.set(binding.playbook.name, binding)
     if (this.timer) return
     this.timer = setInterval(() => {
@@ -42,7 +42,7 @@ export class BoardManager {
     }, 30_000)
     this.timer.unref?.()
   }
-  remove(binding: BoardBinding) {
+  remove(binding: PlaybookSession) {
     if (this.get(binding.playbook.name) !== binding) return
     this.live.delete(binding.playbook.name)
     if (!this.live.size) {

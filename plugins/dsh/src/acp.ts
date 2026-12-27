@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { delegationDepthOf, type SubagentResult } from '@deepseek-ai/dsh-subagent'
-import { diagnostic, type BackendInput } from '@compforge/teamwork-acp'
+import type { HarnessInput } from '@compforge/teamwork'
+import { diagnostic } from '@compforge/teamwork-acp'
 import { ExecutionUnconfirmed } from '@compforge/teamwork'
 
 type Job = { parent: Agent; execute: (cwd: string, signal: AbortSignal) => Promise<string> }
@@ -51,7 +52,7 @@ export function acpProvider(ctx: Context) {
     },
   })
 
-  return async function dispatch(parent: Agent, turn: BackendInput, execute: Job['execute']) {
+  return async function dispatch(parent: Agent, turn: HarnessInput, execute: Job['execute']) {
     const label = randomUUID()
     let unconfirmed: ExecutionUnconfirmed | undefined
     jobs.set(label, {

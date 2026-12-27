@@ -5,14 +5,11 @@ import {
   type Probe,
   type ProbeResult,
   type Seat,
+  type Harness,
+  type HarnessInput,
 } from '@compforge/teamwork'
-import {
-  type BackendInput,
-  type Backend,
-  messageTools,
-  memberOutput,
-  ModelPreferences,
-} from '@compforge/teamwork-acp'
+import { messageTools, ModelPreferences } from '@compforge/teamwork-shared'
+import { memberOutput } from '@compforge/teamwork-acp'
 import { AppServer, RpcError } from './app-server.js'
 
 const tools = messageTools.filter((t) => t.name !== 'write_goal')
@@ -143,7 +140,7 @@ async function checkMemberTools(server: AppServer, threadId: string) {
 
 interface Active {
   id?: string
-  activity: BackendInput['activity']
+  activity: HarnessInput['activity']
   quietTicks: number
   done: PromiseWithResolvers<z.infer<typeof turn>>
   output?: string
@@ -154,7 +151,7 @@ interface Active {
  * @case id=lost-response,desc=connection lost after submission,expect=block the member without replay
  * @link docs/harness.md#codex-app-server
  */
-export class CodexClient implements Backend {
+export class CodexHarness implements Harness {
   readonly probes: readonly Probe[] = [{ kind: 'health', probe: (signal) => this.health(signal) }]
 
   // Read only the bound thread. Neither a successful RPC nor an idle thread proves task completion.
@@ -339,7 +336,7 @@ export class CodexClient implements Backend {
     return fresh
   }
 
-  async run({ input, signal, ready, activity }: BackendInput) {
+  async run({ input, signal, ready, activity }: HarnessInput) {
     signal.throwIfAborted()
     const { run, id } = this.seat
     let submitted = false

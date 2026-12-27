@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { PlaybookError } from '../errors.js'
 import { createMessage, prepareMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
-import type { BoardStore } from './store.js'
+import type { PlaybookSessionStore } from './store.js'
 import type { BoardQuery } from './messages.js'
 import type { Observation } from '../observation/events.js'
 
@@ -45,7 +45,7 @@ export class Board {
   private lastGoalTime = -1
   constructor(
     private playbook: Playbook,
-    private store: BoardStore,
+    private store: PlaybookSessionStore,
     private role: (id: string) => Role,
     private roster: () => BoardMember[],
     private router: MessageRouter,

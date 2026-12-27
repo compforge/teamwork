@@ -1,4 +1,4 @@
-import { ScriptedClients } from './clients.mjs'
+import { ScriptedClients, testMain } from './clients.mjs'
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -8,8 +8,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
+  PlaybookSession,
+  Teamwork,
   MainClient,
-  BoardBinding,
+  ClientRegistry,
   loadPlaybook,
   readBoard,
   readBoardCounts,
@@ -36,7 +38,7 @@ afterEach(() => {
 
 const host = {
   log() {},
-  main: new MainClient(() => {}),
+  main: testMain(),
   clients: new ScriptedClients(() => ({
     async close() {},
     async run() {
@@ -58,8 +60,8 @@ test('reopening preserves evidence and identity without replaying deliveries or 
       },
     })),
   }
-  let run = new BoardBinding(playbook, 'Check dates', runtime, scope)
-  const first = run.id
+  let run = new PlaybookSession(playbook, 'Check dates', runtime, scope)
+  const first = run.bindingId
   const developer = run.sendMessage('main', { content: 'shared request', receivers: ['developer@api'] })
     .receivers[0]
   await tick()
@@ -82,11 +84,11 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   assert.equal(previous.members[0].role, 'leader')
   const late = run.board
   run.close()
-  run = new BoardBinding(playbook, 'Check offsets', runtime, scope)
+  run = new PlaybookSession(playbook, 'Check offsets', runtime, scope)
   try {
     assert.throws(() => late.report('main', 'Late post'))
     await tick()
-    assert.notEqual(run.id, first)
+    assert.notEqual(run.bindingId, first)
     assert.deepEqual(deliveries, ['developer@api', 'reviewer'])
     const [main, api] = run.board.members('main')
     assert.equal(main.role, 'leader')
@@ -114,7 +116,7 @@ test('reopening preserves evidence and identity without replaying deliveries or 
     assert.ok(delivery.detail.deliveryId)
     assert.equal(delivery.detail.postId, current.messages[0].id)
     assert.deepEqual(current.history.find((op) => op.action === 'complete').detail, goal)
-    assert.equal(current.history.at(-1).activationId, run.id)
+    assert.equal(current.history.at(-1).bindingId, run.bindingId)
     assert.equal(current.history.at(-1).action, 'read')
     assert.doesNotMatch(JSON.stringify(current), /private|Late post/)
     assert.deepEqual(snapshot().members, current.members)
@@ -132,17 +134,17 @@ test('reopening preserves evidence and identity without replaying deliveries or 
 test('same member on separate Boards has no shared context across sessions, harnesses or Playbooks', () => {
   assert.deepEqual(listBoards('codex'), [])
   assert.throws(snapshot)
-  assert.throws(() => new BoardBinding(playbook, 'Test', host, { ...scope, session: '..' }))
-  const first = new BoardBinding(playbook, 'Original', host, scope)
+  assert.throws(() => new PlaybookSession(playbook, 'Test', host, { ...scope, session: '..' }))
+  const first = new PlaybookSession(playbook, 'Original', host, scope)
   first.board.report('main', 'First only')
-  assert.throws(() => new BoardBinding(playbook, 'Conflict', host, scope), /already active/)
+  assert.throws(() => new PlaybookSession(playbook, 'Conflict', host, scope), /already active/)
   first.close()
   for (const [pb, location] of [
     [playbook, { ...scope, session: 'thread-two' }],
     [playbook, { ...scope, harness: 'dsh' }],
     [{ ...playbook, name: 'another' }, scope],
   ]) {
-    const run = new BoardBinding(pb, 'Second', host, location)
+    const run = new PlaybookSession(pb, 'Second', host, location)
     const board = readBoard(location.harness, location.session, pb.name)
     assert.equal(board.members[0].identity, pb.name + '/leader/main')
     assert.deepEqual(board.messages, [])
@@ -163,14 +165,14 @@ test('same member on separate Boards has no shared context across sessions, harn
 })
 
 test('goal revisions survive reopen in creation order and completion preserves the final text', () => {
-  const run = new BoardBinding(playbook, 'First', host, scope)
+  const run = new PlaybookSession(playbook, 'First', host, scope)
   const [first] = run.board.goals('main')
   const second = run.board.upsertGoal('main', 'Second')
   const revised = run.board.upsertGoal('main', 'Revised', first.id)
   assert.deepEqual(run.board.upsertGoal('main', 'Revised', first.id), revised)
   run.close()
   assert.deepEqual(snapshot().goals, [revised, second])
-  const next = new BoardBinding(playbook, undefined, host, scope)
+  const next = new PlaybookSession(playbook, undefined, host, scope)
   assert.equal(next.goal, 'Revised')
   assert.deepEqual(next.board.completeGoal('main', first.id), revised)
   next.close()
@@ -191,13 +193,13 @@ test('goal revisions survive reopen in creation order and completion preserves t
 test('a full Board can be resumed without silently evicting a goal', async () => {
   const pb = { ...playbook, config: { ...playbook.config, maxGoals: 1 } }
   const notices = []
-  new BoardBinding(pb, 'First', host, scope).close()
-  const run = new BoardBinding(
+  new PlaybookSession(pb, 'First', host, scope).close()
+  const run = new PlaybookSession(
     pb,
     'Later',
     {
       ...host,
-      main: new MainClient(({ input }) => notices.push(input)),
+      main: testMain(({ input }) => notices.push(input)),
     },
     scope,
   )
@@ -220,8 +222,8 @@ test('a dead host leaves committed Board writes and no live claim', () => {
       '--input-type=module',
       '-e',
       `
-    import { loadPlaybook, BoardBinding } from '${new URL('../dist/index.js', import.meta.url).href}'
-    const run=new BoardBinding(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){}},${JSON.stringify(scope)})
+    import { loadPlaybook, PlaybookSession, MainClient,ClientRegistry } from '${new URL('../dist/index.js', import.meta.url).href}'
+    const run=new PlaybookSession(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},main:new MainClient({async run(){},async close(){}}),clients:new ClientRegistry()},${JSON.stringify(scope)})
     run.board.report('main','Before crash')
     process.exit(0)
   `,
@@ -230,7 +232,7 @@ test('a dead host leaves committed Board writes and no live claim', () => {
   )
   assert.equal(child.status, 0, child.stderr)
   assert.equal(snapshot().members[0].role, 'leader')
-  const run = new BoardBinding(playbook, 'New', host, scope)
+  const run = new PlaybookSession(playbook, 'New', host, scope)
   assert.deepEqual(
     run.board.goals('main').map((g) => g.text),
     ['Original', 'New'],
@@ -244,7 +246,7 @@ const page = (options) => readBoardPage(scope.harness, scope.session, playbook.n
 
 test('Board previews page both ways in publication order, even with identical timestamps and long Unicode inputs', (t) => {
   t.mock.timers.enable({ apis: ['Date'] })
-  const run = new BoardBinding(playbook, 'Check reports', host)
+  const run = new PlaybookSession(playbook, 'Check reports', host)
   try {
     const posts = Array.from({ length: 55 }, (_, i) =>
       run.board.report('main', '📦报告"\n'.repeat(100) + 'Éclair ' + i),
@@ -286,8 +288,8 @@ test('Board previews page both ways in publication order, even with identical ti
   }
 })
 
-test('pages retain sender and role across activation and omit unrelated bodies from summaries', async (t) => {
-  let run = new BoardBinding(
+test('pages retain sender and role across runs and omit unrelated bodies from summaries', async (t) => {
+  let run = new PlaybookSession(
     playbook,
     'Check reports',
     {
@@ -332,7 +334,7 @@ test('pages retain sender and role across activation and omit unrelated bodies f
     assert.ok(!String(value).includes('unrelated-payload-'), 'unexpected history hydration')
     return parse(value, ...rest)
   })
-  run = new BoardBinding(playbook, 'Check reports', host, scope)
+  run = new PlaybookSession(playbook, 'Check reports', host, scope)
   try {
     assert.deepEqual(readBoardCounts(...args), { members: 3, goals: 1, messages: 5 })
     const activity = readBoardActivity(...args)
@@ -376,7 +378,7 @@ test('pages retain sender and role across activation and omit unrelated bodies f
 })
 
 test('invalid filters and foreign or ambiguous cursors fail without recording a read', () => {
-  const run = new BoardBinding(playbook, 'Check reports', host, scope)
+  const run = new PlaybookSession(playbook, 'Check reports', host, scope)
   try {
     const { id } = run.board.report('main', 'Checked')
     const count = snapshot().history.length
@@ -407,10 +409,10 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,BoardBinding,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import {loadPlaybook,PlaybookSession,ClientRegistry,MainClient} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',models:['test','second']}
-    const run = new BoardBinding(pb,'Original',{cwd:'/project',log(){},clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
+    const run = new PlaybookSession(pb,'Original',{cwd:'/project',log(){},main:new MainClient({async run(){},async close(){}}),clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,
@@ -422,7 +424,12 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   const open = (harness = 'codex', model = 'test', cwd = '/project', session = scope.session) => {
     const roles = new Map(playbook.roles)
     roles.set('developer', { ...roles.get('developer'), config: { harness, models: [model, 'second'] } })
-    return new BoardBinding({ ...playbook, roles }, 'Original', { ...host, cwd }, { ...scope, session })
+    return new PlaybookSession(
+      { ...playbook, roles },
+      'Original',
+      { ...host, cwd },
+      { ...scope, session },
+    )
   }
   const id = 'developer@api'
   for (const args of [['other'], ['codex', 'other'], ['codex', 'test', '/other']]) {
@@ -438,6 +445,8 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
   assert.equal(run.busy, false)
   assert.equal(run.previousSession(id, 'codex'), undefined)
   assert.equal(run.previousSession(id, 'acp'), 'private-api')
+  assert.deepEqual(run.sessionFor(id), { id: 'private-api', harness: 'codex' })
+  assert.deepEqual(run.sessionFor('developer@ui'), { id: 'private-ui', harness: 'codex' })
   assert.equal(run.previousSession('developer@ui', 'acp'), 'private-ui')
   assert.doesNotMatch(JSON.stringify(run.board.members('main')), /private-|sessionRef/)
   run.bound(id, 'acp', 'replacement')
@@ -451,7 +460,7 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
 })
 
 test('a reserved member is visible immediately but never restored before joining', async () => {
-  const run = new BoardBinding(playbook, 'assign', host, scope)
+  const run = new PlaybookSession(playbook, 'assign', host, scope)
   const post = run.sendMessage('main', { content: 'not started', receivers: ['developer@api'] })
   const live = snapshot().members[1]
   assert.equal(live.id, 'developer@api')
@@ -462,7 +471,7 @@ test('a reserved member is visible immediately but never restored before joining
     snapshot().members.map((m) => m.id),
     ['main'],
   )
-  const next = new BoardBinding(playbook, 'assign', host, scope)
+  const next = new PlaybookSession(playbook, 'assign', host, scope)
   try {
     const view = next.readMembers('main')
     assert.deepEqual(
@@ -490,7 +499,7 @@ test('reopening a Board retains posts but starts a fresh loop window', async () 
       },
     })),
   }
-  let run = new BoardBinding(playbook, 'release', runtime, scope)
+  let run = new PlaybookSession(playbook, 'release', runtime, scope)
   const peers = ['developer', 'reviewer']
   const post = (i) =>
     run.sendMessage(peers[i % 2], { content: 'review', task: 'x', receivers: [peers[1 - (i % 2)]] })
@@ -500,7 +509,7 @@ test('reopening a Board retains posts but starts a fresh loop window', async () 
     for (let i = 0; i < 7; i++) post(i)
     await tick()
     await run.close()
-    run = new BoardBinding(playbook, undefined, runtime, scope)
+    run = new PlaybookSession(playbook, undefined, runtime, scope)
     post(7)
     await tick()
     assert.equal(run.board.list('main').messages.length, 9)
@@ -526,7 +535,7 @@ test('removal survives restore without losing evidence or resurrecting old task 
       },
     })),
   }
-  let run = new BoardBinding(book, undefined, runtime, scope)
+  let run = new PlaybookSession(book, undefined, runtime, scope)
   const member = 'developer@api'
   run.sendMessage('main', { receivers: ['developer@first'], content: 'first' })
   run.sendMessage('main', { receivers: [member], task: 'prior', content: 'work' })
@@ -536,7 +545,7 @@ test('removal survives restore without losing evidence or resurrecting old task 
   await run.removeMember('main', member)
   await tick()
   await run.close()
-  run = new BoardBinding(book, undefined, runtime, scope)
+  run = new PlaybookSession(book, undefined, runtime, scope)
   try {
     await tick()
     assert.equal(run.board.list('main', { topic }).messages.length, 3)
@@ -560,5 +569,57 @@ test('removal survives restore without losing evidence or resurrecting old task 
     )
   } finally {
     await run.close()
+  }
+})
+
+test('two Playbook sessions share one HostSession and close the host only at shutdown', async (t) => {
+  let closed = 0
+  const inputs = []
+  const main = new MainClient({
+    async run({ input }) {
+      inputs.push(input)
+    },
+    async close() {
+      closed++
+    },
+  })
+  const team = new Teamwork(new ClientRegistry(), main, scope)
+  t.after(() => team.close())
+  const left = team.open(playbook, { log() {} })
+  const other = structuredClone(playbook)
+  other.name = 'other'
+  for (const role of [other.leader, ...other.roles.values()]) role.identity = other.name + '/' + role.id
+  const right = team.open(other, { log() {} })
+  assert.equal(left.sessionFor('main'), team.hostSession)
+  assert.equal(right.sessionFor('main'), team.hostSession)
+  assert.equal(team.hostSession.id, scope.session)
+  assert.equal(team.hostSession.host, main.host)
+  left.alert('one')
+  await tick()
+  await left.close()
+  assert.equal(closed, 0)
+  right.alert('two')
+  await tick()
+  assert.deepEqual(inputs, ['one', 'two'])
+  await team.close()
+  assert.equal(closed, 1)
+})
+
+test('Board reads normalize old operation IDs without changing stored history', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const session = new PlaybookSession(playbook, 'Legacy goal', host, scope)
+  await session.close()
+  const db = new DatabaseSync(
+    join(process.env.HOME, '.teamwork/sessions/codex/thread-one/patch-review/board.sqlite'),
+  )
+  try {
+    db.exec("UPDATE operations SET payload=replace(payload,'bindingId','activationId')")
+    const saved = snapshot()
+    assert.equal(saved.goals[0].text, 'Legacy goal')
+    assert.ok(saved.history.length > 0)
+    for (const op of saved.history) assert.equal(op.bindingId, session.bindingId)
+    assert.match(db.prepare('SELECT payload FROM operations LIMIT 1').get().payload, /activationId/)
+  } finally {
+    db.close()
   }
 })

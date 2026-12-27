@@ -77,7 +77,7 @@ async function at<T>(path: string, load: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Discovery reads only the effective manifest. Role validation belongs to activation. */
+/** Discovery reads only the effective manifest. Role validation belongs to session opening. */
 export async function discover(cwd: string, home = homedir()) {
   const entries: Entry[] = []
   const errors: string[] = []

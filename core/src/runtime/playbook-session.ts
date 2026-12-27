@@ -1,21 +1,23 @@
-import { activationEvent, type Observation, type PlaybookEvent } from '../observation/events.js'
+import type { Session, HostSession } from './session.js'
+import { sessionOpened, type Observation, type PlaybookEvent } from '../observation/events.js'
 import type { MemberController } from './controllers/member/index.js'
 import type { ClientRegistry, MainClient } from './client.js'
-import { BoardManager } from './board-manager.js'
+import { PlaybookSessionManager } from './playbook-session-manager.js'
 import { BoardControllers } from './controllers/board/index.js'
 import { MemberManager, Roster } from './manager.js'
 import type { MessageInput } from '../board/message.js'
 import { PlaybookError } from '../errors.js'
-import { BoardStore, type BoardOperation, type BoardScope } from '../board/store.js'
+import { PlaybookSessionStore, type BoardOperation, type HostSessionRef } from '../board/store.js'
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { Board } from '../board/index.js'
 import { required, type Playbook } from '../loader/index.js'
 
-import type { ResolvedHarness } from '../harnesses.js'
+import type { ResolvedHarnessConfig } from '../harnesses.js'
 
-export interface Host {
-  harnesses?: ReadonlyMap<string, ResolvedHarness>
+export interface SessionOptions {
+  hostSession?: HostSession
+  harnesses?: ReadonlyMap<string, ResolvedHarnessConfig>
   codexHomeId?: string
   clients: ClientRegistry
   cwd?: string
@@ -27,12 +29,12 @@ export interface Host {
 }
 
 /**
- * @spec An activation binds one shared Board and owns one serial inbox per member. Hosts decide whether a stored member session can resume.
+ * @spec A Playbook session brings together the Board and member sessions. Hosts decide whether a stored member session can resume.
  * @case id=relay,desc=`review asks for a revision`,expect=`developer receives the complete message from the Board`
  * @link docs/board.md#定义与作用域
  */
-export class BoardBinding {
-  readonly id = randomUUID()
+export class PlaybookSession {
+  readonly bindingId = randomUUID()
   readonly board: Board
 
   private readonly roster: Roster
@@ -55,21 +57,27 @@ export class BoardBinding {
   subscriptions(id: string) {
     return this.roster.subscriptions(id)
   }
-  private readonly store: BoardStore
+  private readonly store: PlaybookSessionStore
   constructor(
     readonly playbook: Playbook,
     goal: string | undefined,
-    private host: Host,
-    scope?: BoardScope,
+    private options: SessionOptions,
+    readonly scope?: HostSessionRef,
     directory = new MemberManager(),
-    private readonly boards = new BoardManager(),
+    private readonly sessions = new PlaybookSessionManager(),
   ) {
     if (goal !== undefined) required(goal, 'goal')
+    if (scope)
+      this.hostSession = options.hostSession ?? {
+        id: scope.session,
+        harness: scope.harness,
+        host: options.main.host,
+      }
     const joinedAt = new Date().toISOString()
 
-    this.store = new BoardStore(scope, playbook.name, this.id)
+    this.store = new PlaybookSessionStore(scope, playbook.name, this.bindingId)
     this.controllers = new BoardControllers(
-      boards.controllers(),
+      sessions.controllers(),
       (published, rosterChanges) => ({
         rosterChanges,
         watched: (topic) => this.roster.watched(topic),
@@ -88,7 +96,7 @@ export class BoardBinding {
       (id, now) => this.roster.get(id).markSilent(now),
       (envelope, receiver) => this.roster.system(envelope, receiver),
       (event) => this.record(event),
-      (event, detail) => host.log(event, playbook.name + ' ' + detail),
+      (event, detail) => options.log(event, playbook.name + ' ' + detail),
     )
     directory.register(playbook)
     this.roster = new Roster(
@@ -96,7 +104,7 @@ export class BoardBinding {
       playbook,
       joinedAt,
       this.store,
-      host,
+      options,
       this.controllers,
       (event, time) => this.record(event, time),
       () => this.store.save(this.roster.list()),
@@ -112,7 +120,7 @@ export class BoardBinding {
         if (event.type === 'board.published' && event.role.startsWith('system:')) {
           this.store.save(this.roster.list(), {
             time,
-            activationId: this.id,
+            bindingId: this.bindingId,
             zone: 'messages',
             action: 'publish',
             member: event.role,
@@ -163,7 +171,7 @@ export class BoardBinding {
     )
     try {
       const saved = this.store.restore()
-      if (host.observe) this.record(activationEvent(playbook, host.codexHomeId), joinedAt)
+      if (options.observe) this.record(sessionOpened(playbook, options.codexHomeId), joinedAt)
       if (saved) this.resume(saved, joinedAt)
       if (goal !== undefined && !saved?.goals.some((g) => g.text === goal)) {
         if (saved && saved.goals.length >= this.board.maxGoals) {
@@ -179,7 +187,7 @@ export class BoardBinding {
       this.store.close()
       throw error
     }
-    boards.add(this)
+    sessions.add(this)
   }
   tick() {
     if (this.closed) return
@@ -187,7 +195,7 @@ export class BoardBinding {
       this.roster.reconcileProbes(Date.now())
       this.controllers.tick()
     } catch (error) {
-      this.host.log('board tick failed', this.playbook.name + ' ' + String(error))
+      this.options.log('board tick failed', this.playbook.name + ' ' + String(error))
     }
   }
   private operation(
@@ -199,7 +207,7 @@ export class BoardBinding {
   ) {
     this.store.save(this.roster.list(), {
       time,
-      activationId: this.id,
+      bindingId: this.bindingId,
       zone,
       action,
       member: m.id,
@@ -209,10 +217,10 @@ export class BoardBinding {
     })
   }
 
-  /** @spec Restore shared evidence and identities. Bindings, work queues and capabilities belong to the new activation.
+  /** @spec Restore shared evidence and identities. Bindings, work queues and capabilities belong to the new binding.
    * @link docs/board.md#持久化与恢复
    */
-  private resume(saved: NonNullable<ReturnType<BoardStore['restore']>>, time: string) {
+  private resume(saved: NonNullable<ReturnType<PlaybookSessionStore['restore']>>, time: string) {
     this.board.restore(saved)
     this.roster.restore(saved, time)
     this.operation(this.main, 'members', saved.members.length ? 'resume' : 'join', undefined, time)
@@ -223,14 +231,14 @@ export class BoardBinding {
   }
   private record(event: Observation, time?: string) {
     try {
-      this.host.observe?.({
+      this.options.observe?.({
         ...event,
         id: randomUUID(),
-        activationId: this.id,
+        bindingId: this.bindingId,
         time: time ?? new Date().toISOString(),
       })
     } catch (error) {
-      this.host.log('observation failed', String(error))
+      this.options.log('observation failed', String(error))
     }
   }
   /**
@@ -241,17 +249,32 @@ export class BoardBinding {
   newSessionPrompt(id: string, input: string) {
     return this.roster.get(id).newSessionPrompt(input)
   }
+  /** Session references are private. Board tools project member status only.
+   * @case id=shared-leader,desc=two playbooks share Main,expect=one host session and separate member references
+   * @link docs/harness.md#会话恢复
+   */
+  sessionFor(id: string): Session | undefined {
+    const m = this.roster.get(id)
+    if (m === this.main) return this.hostSession
+    const ref = this.store.sessions.get(m.member.metadata.identity)
+    return ref && { id: ref.id, harness: ref.harness }
+  }
+
+  readonly hostSession?: HostSession
   private sessionTarget(m: MemberController, backend: string) {
     const { harness, models } = m.member.spec.role.config
-    const resolved = this.host.harnesses?.get(m.role.id)
+    const resolved = this.options.harnesses?.get(m.role.id)
     return {
       backend,
       harness: resolved?.name ?? (harness && harness !== 'native' ? harness : backend),
       harnessType: resolved?.type ?? backend,
       fingerprint: resolved?.fingerprint,
       models:
-        models ?? (backend !== 'acp' && this.host.nativeModel ? [this.host.nativeModel] : undefined),
-      cwd: this.host.cwd,
+        models ??
+        ((!resolved || resolved.type === this.scope?.harness) && this.options.nativeModel
+          ? [this.options.nativeModel]
+          : undefined),
+      cwd: this.options.cwd,
     }
   }
 
@@ -297,7 +320,7 @@ export class BoardBinding {
         role + ' started a fresh session. Check prior effects and supply missing context.',
       )
     const target = this.sessionTarget(m, backend)
-    const binding = { harness: target.harness, harnessType: target.harnessType, backend, model }
+    const binding = { harness: target.harness, harnessType: target.harnessType, model }
     m.bind(binding)
     if (session) this.store.sessions.set(key, { id: session, ...target })
     else this.store.sessions.delete(key)
@@ -307,12 +330,13 @@ export class BoardBinding {
         type: 'member.bound',
         role,
         ...binding,
+        backend,
         session,
-        codexHomeId: this.host.harnesses?.get(m.role.id)?.codexHomeId,
+        codexHomeId: this.options.harnesses?.get(m.role.id)?.codexHomeId,
       },
       time,
     )
-    this.host.log(
+    this.options.log(
       'member bound',
       role + ' harness=' + binding.harness + ' type=' + binding.harnessType + ' backend=' + backend,
     )
@@ -325,10 +349,10 @@ export class BoardBinding {
     this.roster.get(role).bind()
     this.store.save(this.roster.list())
     this.record({ type: 'member.released', role, session })
-    this.host.log('member released', role + ' session=' + session)
+    this.options.log('member released', role + ' session=' + session)
   }
   /**
-   * @spec Observe the root conversation for the lifetime of the activation, including idle gaps.
+   * @spec Observe the root conversation for the lifetime of the binding, including idle gaps.
    * @case id=idle-followup,desc=Human asks to continue after work drains,expect=Local observation without a Board post or a wakeup
    * @link docs/observation.md#leader-与人类输入
    */
@@ -354,7 +378,7 @@ export class BoardBinding {
   }
   removeMember(actor: string, member: string, force = false) {
     if (actor !== 'main') throw new Error('Only the Leader can remove members')
-    return this.roster.remove(member, force, this.id)
+    return this.roster.remove(member, force, this.bindingId)
   }
   readMessage(id: string, message: string) {
     return this.board.read(id, message)
@@ -363,7 +387,6 @@ export class BoardBinding {
   status() {
     return {
       playbook: this.playbook.name,
-      activation: this.id,
       goal: this.goal,
       maxGoals: this.board.maxGoals,
       maxMembers: this.playbook.config.maxMembers,
@@ -387,7 +410,7 @@ export class BoardBinding {
   private closing?: Promise<void>
   close(reason = 'exit') {
     if (this.closing) return this.closing
-    this.boards.remove(this)
+    this.sessions.remove(this)
     this.controllers.close()
     this.closing = this.roster.close()
     this.record({ type: 'playbook.closed', reason })

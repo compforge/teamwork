@@ -97,13 +97,13 @@ function projectPhase(
 export function summarize(events: PlaybookEvent[]) {
   const groups = new Map<string, PlaybookEvent[]>()
   for (const e of events) {
-    const list = groups.get(e.activationId) ?? []
+    const list = groups.get(e.bindingId) ?? []
     list.push(e)
-    groups.set(e.activationId, list)
+    groups.set(e.bindingId, list)
   }
   return [...groups.values()].map((group) => {
-    const activation = group.find((e) => e.type === 'playbook.activated')
-    const definitions = new Map(activation?.roles.map((p) => [p.id, p]))
+    const opening = group.find((e) => e.type === 'playbook.opened')
+    const definitions = new Map(opening?.roles.map((p) => [p.id, p]))
     const participants = new Map(definitions)
     const membership = new Map<string, MemberStatus>()
     const byRole = new Map<string, { role: string; assignments: number; subscriptions: number }>()
@@ -115,8 +115,8 @@ export function summarize(events: PlaybookEvent[]) {
       }
       return row
     }
-    const hasMain = activation?.roles[0]?.id === 'main'
-    if (hasMain) membership.set('main', initialStatus(activation.time, activation.time))
+    const hasMain = opening?.roles[0]?.id === 'main'
+    if (hasMain) membership.set('main', initialStatus(opening.time, opening.time))
     const goals = new Map<
       string,
       Pick<Goal, 'id' | 'createdAt' | 'updatedAt'> & { playbook?: string; text?: string }
@@ -140,7 +140,7 @@ export function summarize(events: PlaybookEvent[]) {
         case 'board.goal_updated':
           goals.set(e.goalId, {
             id: e.goalId,
-            playbook: activation?.playbook,
+            playbook: opening?.playbook,
             text: e.input,
             createdAt: e.type === 'board.goal_added' ? e.time : e.createdAt,
             updatedAt: e.time,
@@ -194,7 +194,6 @@ export function summarize(events: PlaybookEvent[]) {
           bindings.set(e.role, {
             harness: e.harness,
             harnessType: e.harnessType,
-            backend: e.backend,
             session: e.session,
             model: e.model,
           })
@@ -299,7 +298,7 @@ export function summarize(events: PlaybookEvent[]) {
         roster.push({
           id: role.id,
           identity: identity(
-            activation?.playbook ?? '',
+            opening?.playbook ?? '',
             role.id === 'main' ? 'leader' : (role.role ?? role.id),
             role.name ?? role.id,
           ),
@@ -309,7 +308,6 @@ export function summarize(events: PlaybookEvent[]) {
           ...(binding && {
             harness: binding.harness,
             harnessType: binding.harnessType,
-            backend: binding.backend,
             model: binding.model,
           }),
         })
@@ -328,9 +326,9 @@ export function summarize(events: PlaybookEvent[]) {
     const updated = group.at(-1)!.time
     const activityByRole = [...byRole.values()]
     return {
-      activationId: first.activationId,
-      playbook: activation?.playbook,
-      specHash: activation?.specHash,
+      bindingId: first.bindingId,
+      playbook: opening?.playbook,
+      specHash: opening?.specHash,
       started: first.time,
       updated,
       delegation: {
@@ -339,7 +337,7 @@ export function summarize(events: PlaybookEvent[]) {
         byRole: activityByRole,
       },
       closed,
-      maxMembers: activation?.maxMembers,
+      maxMembers: opening?.maxMembers,
       roster,
       goals: [...goals.values()],
       posts,

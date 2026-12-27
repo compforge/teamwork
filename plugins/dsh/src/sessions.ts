@@ -1,10 +1,6 @@
-import {
-  memberClient,
-  type BackendInput,
-  registerAcpClients,
-  installedAdapters,
-  ModelPreferences,
-} from '@compforge/teamwork-acp'
+import { resolveHarnesses, memberClient, ModelPreferences } from '@compforge/teamwork-shared'
+import { registerAcpClients, installedAdapters } from '@compforge/teamwork-acp'
+import type { HarnessInput } from '@compforge/teamwork'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -12,9 +8,9 @@ import { createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
-  resolveHarnesses,
   journal,
   Teamwork,
+  MainClient,
   type ClientFactory,
   ClientRegistry,
   type Member,
@@ -22,19 +18,19 @@ import {
   type Seat,
 } from '@compforge/teamwork'
 
-import { DshMainClient } from './main.js'
+import { DshHost } from './main.js'
 import { acpProvider } from './acp.js'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    teamwork: { kind: 'teamwork'; activation: string; heartbeat?: boolean } & ContextFormed
+    teamwork: { kind: 'teamwork'; bindingId: string; heartbeat?: boolean } & ContextFormed
   }
 }
 
 interface Child extends Seat {
   session: SessionId
   steer?: { input: string; resolve: (accepted: boolean) => void }
-  activity: BackendInput['activity']
+  activity: HarnessInput['activity']
   pending?: ReturnType<typeof Promise.withResolvers<SubagentRunEndInfo>>
 }
 
@@ -58,7 +54,7 @@ export function nativeSessions(ctx: Context) {
     if (!team) {
       team = new Teamwork(
         new ClientRegistry(),
-        new DshMainClient(agent, settling, (name) => leaders.get(agent)?.boards.get(name)),
+        new MainClient(new DshHost(agent, settling, (name) => leaders.get(agent)?.sessions.get(name))),
         { harness: 'dsh', session: agent.id },
       )
       histories.set(team, journal('dsh', agent.id, process.env.TEAMWORK_OBSERVATION ?? 'metadata'))
@@ -86,7 +82,7 @@ export function nativeSessions(ctx: Context) {
     const spawn = ctx.subagents.getProvider('spawn')
     const reusable = Boolean(ctx.get('sessionPersistence') && ctx.get('sessionQuery'))
     for (const role of playbook.roles.values()) {
-      if (harnesses.get(role.id)?.backend !== 'dsh') continue
+      if (!harnesses.get(role.id)?.native) continue
       // DSH reserves child IDs only for local Agents. External start() receives no tool bindings.
       if (!spawn?.continuable)
         throw new Error(
@@ -103,7 +99,7 @@ export function nativeSessions(ctx: Context) {
             ' uses a fresh DSH session for each new input. Include any necessary context in follow-ups.',
         )
     }
-    function bind(id: SessionId, memberId: string, activity: BackendInput['activity']) {
+    function bind(id: SessionId, memberId: string, activity: HarnessInput['activity']) {
       children.set(id, { run, id: memberId, session: id, activity })
       const ids = owned.get(parent) ?? new Set<SessionId>()
       owned.set(parent, ids)
@@ -111,7 +107,7 @@ export function nativeSessions(ctx: Context) {
     }
     async function runNative(
       { spec: { role }, metadata: { id: memberId } }: Member,
-      { input, signal, activity, ready }: BackendInput,
+      { input, signal, activity, ready }: HarnessInput,
       preferences: ModelPreferences,
       attach: (child: Child) => void,
     ) {
@@ -159,7 +155,7 @@ export function nativeSessions(ctx: Context) {
           run.released(memberId, previous)
           ctx.logger.warn(
             'teamwork %s %s replacing DSH session %s: %s',
-            run.id,
+            run.bindingId,
             memberId,
             previous,
             error.code,
@@ -268,15 +264,15 @@ export function nativeSessions(ctx: Context) {
       })
     }
     for (const role of playbook.roles.values())
-      if (harnesses.get(role.id)?.backend === 'dsh') team.clients.register(role.identity, createClient)
+      if (harnesses.get(role.id)?.native) team.clients.register(role.identity, createClient)
     const run = team.open(playbook, {
       cwd: ctx.workingDirectory.get(parent.session),
       nativeModel: parent.model.current()?.model,
       harnesses,
       observe: histories.get(team)?.record,
       log(event, detail) {
-        if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.id, event, detail)
-        else ctx.logger.info('teamwork %s %s %s', run.id, event, detail)
+        if (event.includes('failed')) ctx.logger.warn('teamwork %s %s %s', run.bindingId, event, detail)
+        else ctx.logger.info('teamwork %s %s %s', run.bindingId, event, detail)
       },
     })
     registerAcpClients(
@@ -287,7 +283,7 @@ export function nativeSessions(ctx: Context) {
       (turn, execute) => acp(parent, turn, execute),
     )
 
-    ctx.logger.info('teamwork opened %s %s', playbook.name, run.id)
+    ctx.logger.info('teamwork opened %s %s', playbook.name, run.bindingId)
     return run
   }
 
@@ -328,11 +324,12 @@ export function nativeSessions(ctx: Context) {
     const messages = decision.messages.filter(({ source }) => {
       if (source.kind === 'subagent-settled') return !sessions?.has(source.senderSessionId)
       if (source.kind !== 'teamwork') return true
-      const run = team && Array.from(team.boards.values()).find((b) => b.id === source.activation)
+      const run =
+        team && Array.from(team.sessions.values()).find((b) => b.bindingId === source.bindingId)
       if (!run) return false
       if (!source.heartbeat) return true
-      if (heartbeats.has(run.id) || !run.mainReminderDue) return false
-      heartbeats.add(run.id)
+      if (heartbeats.has(run.bindingId) || !run.mainReminderDue) return false
+      heartbeats.add(run.bindingId)
       return true
     })
     // Attach context only to the current turn's next model step. Steering could start a new turn.
@@ -344,7 +341,7 @@ export function nativeSessions(ctx: Context) {
           messages.push(
             createUserMessage({
               content: [{ type: 'text', text: item }],
-              source: { kind: 'teamwork', activation: child.run.id },
+              source: { kind: 'teamwork', bindingId: child.run.bindingId },
             }),
           )
       if (steer) {

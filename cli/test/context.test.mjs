@@ -159,7 +159,7 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
       )
   }
   const events = [
-    { type: 'playbook.activated', time: stamp(1), codexHomeId: homeId(first) },
+    { type: 'playbook.opened', time: stamp(1), codexHomeId: homeId(first) },
     { ...binding(child, 'editor', 'codex-app-server'), codexHomeId: homeId(second) },
     { ...binding(unknown, 'other', 'codex-app-server'), codexHomeId: second },
   ]

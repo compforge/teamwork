@@ -123,7 +123,12 @@ export async function readEvents(harness: string, session: string, offset = 0) {
   for (const line of data.toString('utf8', 0, end).split('\n').slice(0, -1)) {
     try {
       const e = JSON.parse(line)
-      if (typeof e?.type !== 'string' || !e.id || !e.activationId || !e.time) skipped++
+      if (e?.activationId) {
+        e.bindingId ??= e.activationId
+        delete e.activationId
+      }
+      if (e?.type === 'playbook.activated') e.type = 'playbook.opened'
+      if (typeof e?.type !== 'string' || !e.id || !e.bindingId || !e.time) skipped++
       else events.push(e)
     } catch {
       skipped++

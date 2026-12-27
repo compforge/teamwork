@@ -51,8 +51,7 @@ satisfy an independent check.
   A timeout is a normal checkpoint. Long tasks can span several waits
   without an update. Check read_members if needed and keep waiting.
   Never nudge a member or reassign work based on timeouts alone.
-  On idle, verify results. On yield, end the turn and let the host notify
-  you. Avoid short polls and parallel waits. Ending a Codex turn requires
+  On idle, verify results. Avoid short polls and parallel waits. Ending a Codex turn requires
   new input to resume.
 - For substantial work, report what you are doing and what is complete
   with post_message using kind progress. Keep the task label. Include where
@@ -63,7 +62,7 @@ satisfy an independent check.
   progress against the current task and time. Use read_messages
   for missing context or full evidence by ID. Check prior effects before any
   reassignment. Silence may follow host sleep. A health check only reports
-  backend state. Never take over on silence alone. Even a faulted member may
+  member execution state. Never take over on silence alone. Even a faulted member may
   still be executing. Confirm it stopped before assigning overlapping work.
 - A sender prefixed with `system:` identifies a runtime reminder. Address
   follow-ups to members. On a heartbeat, review progress. For `system:loop`,

@@ -1,7 +1,8 @@
+import { testMain } from './clients.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
-import { MainClient, ClientRegistry, Teamwork, resolvePost, loadPlaybook } from '../dist/index.js'
+import { ClientRegistry, Teamwork, resolvePost, loadPlaybook } from '../dist/index.js'
 
 test('one session indexes qualified identities while identical topics, slots and clients stay local', async (t) => {
   const calls = []
@@ -14,7 +15,7 @@ test('one session indexes qualified identities while identical topics, slots and
     async close() {},
   })
   const clients = new ClientRegistry(native)
-  const team = new Teamwork(clients, new MainClient(() => {}))
+  const team = new Teamwork(clients, testMain())
   t.after(() => team.close())
   const definition = async (name) => {
     const p = await loadPlaybook({
@@ -40,7 +41,7 @@ test('one session indexes qualified identities while identical topics, slots and
   const right = team.open(b, host)
   assert.equal(team.members.role('alpha/reviewer'), a.roles.get('reviewer'))
   assert.equal(team.open(a, host), left)
-  assert.deepEqual(team.boards.names(), ['alpha', 'beta'])
+  assert.deepEqual(team.sessions.names(), ['alpha', 'beta'])
   assert.throws(
     () => resolvePost({ receivers: ['alpha/reviewer', 'beta/reviewer'], content: 'bad' }),
     /one Board/,
@@ -50,7 +51,7 @@ test('one session indexes qualified identities while identical topics, slots and
   assert.deepEqual(calls, ['special'])
   assert.equal(right.status().members.length, 1)
   const { playbook, input } = resolvePost({ receivers: ['beta/reviewer'], content: 'second' })
-  team.boards.get(playbook).sendMessage('main', input)
+  team.sessions.get(playbook).sendMessage('main', input)
   await tick()
   assert.deepEqual(calls, ['special', 'beta/reviewer/reviewer'])
   assert.equal(team.members.get('beta/reviewer/reviewer').id, 'reviewer')
@@ -70,7 +71,7 @@ test('independent Leader queues serialize host admission and never delegate or w
   const events = []
   const team = new Teamwork(
     new ClientRegistry(),
-    new MainClient(async ({ playbook, input }) => {
+    testMain(async ({ playbook, input }) => {
       deliveries.push([playbook, input])
       if (input === 'hold') await gate.promise
       if (input === 'fail') throw new Error('host unavailable')

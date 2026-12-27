@@ -18,7 +18,7 @@ export class ExecutionUnconfirmed extends Error {
   constructor(readonly reason: FaultReason) {
     super(
       reason +
-        '. Execution may still be active. Verify it has stopped and check side effects before starting new work in a fresh activation.',
+        '. Execution may still be active. Verify it has stopped and check side effects before starting new work after reopening the session.',
     )
   }
 }
@@ -43,6 +43,21 @@ export interface Probe {
   probe(signal: AbortSignal): Promise<ProbeResult>
 }
 
+export interface HarnessInput extends ClientInput {
+  ready(): void
+  activity: MemberObserver['onActivity']
+}
+
+/** A member run resolves with its result. Main only acknowledges delivery to the host. */
+export interface Harness<Input extends ClientInput = HarnessInput, Result = string> {
+  readonly probes?: readonly Probe[]
+  run(input: Input): Promise<Result>
+  steer?(text: string): Promise<boolean>
+  close(): Promise<void>
+}
+
+export type Host = Harness<ClientInput, void>
+
 /** @spec Admission transfers responsibility for one input. Plugins report busy until their own inbox drains.
  * @link docs/harness.md#client-契约
  */
@@ -53,31 +68,17 @@ export interface Client {
   close(): Promise<void>
 }
 
-export interface WaitInput {
-  signal: AbortSignal
-  seconds: number
-  busy(): boolean
-}
-
-export interface Notice {
-  playbook: string
-  text: string
-}
-
-export type WaitResult =
-  { status: 'updated'; notices: Notice[] } | { status: 'idle' | 'timeout' | 'yield' }
-
 /** @spec Serialize admission to the existing Main Session across all its Boards.
  * @case id=shared-main,desc=one Board closes during another delivery,expect=skip cancelled input and preserve the session
  * @link docs/harness.md#mainclient-与宿主通知
  */
 export class MainClient implements Client {
   private tail = Promise.resolve()
-  constructor(private readonly deliver: (turn: ClientInput) => void | Promise<void>) {}
+  constructor(readonly host: Host) {}
   async run(turn: ClientInput): Promise<void> {
     const delivery = this.tail.then(() => {
       turn.signal.throwIfAborted()
-      return this.deliver(turn)
+      return this.host.run(turn)
     })
     this.tail = delivery.catch(() => {})
     await delivery
@@ -85,21 +86,14 @@ export class MainClient implements Client {
   steer(input: ClientInput) {
     return this.run(input)
   }
-  /** @spec Push hosts can wake Main after it yields. Waiting must never join the delivery queue.
-   * @link docs/harness.md#mainclient-与宿主通知
-   */
-  async wait({ signal, seconds, busy }: WaitInput): Promise<WaitResult> {
-    signal.throwIfAborted()
-    if (!busy()) return { status: 'idle' }
-    return { status: seconds === 0 ? 'timeout' : 'yield' }
+  async close() {
+    await this.host.close()
   }
-  // Each Board cancels its own signal. Only the harness can close the user's thread.
-  async close() {}
 }
 
-export type ClientFactory = (member: Member, observer: MemberObserver) => Client
+export type ClientFactory = (member: Member, observer: MemberObserver, signal: AbortSignal) => Client
 
-/** @spec Bind backends by qualified role identity in one Main Session. Named members of a role share a factory, never a client.
+/** @spec Bind client factories by qualified role identity in one Main Session. Named members of a role share a factory, never a client.
  * @link docs/harness.md#clientregistry
  */
 export class ClientRegistry {
@@ -111,9 +105,9 @@ export class ClientRegistry {
     this.byRole.set(roleId, factory)
   }
 
-  create(member: Member, observer: MemberObserver): Client {
+  create(member: Member, observer: MemberObserver, signal: AbortSignal): Client {
     const factory = this.byRole.get(member.spec.role.identity) ?? this.native
     if (!factory) throw new Error('No client for ' + member.spec.role.identity)
-    return factory(member, observer)
+    return factory(member, observer, signal)
   }
 }

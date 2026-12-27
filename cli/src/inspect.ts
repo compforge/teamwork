@@ -19,7 +19,7 @@ async function describe(harness: string, session: string) {
   const { events, skipped } = await readEvents(harness, session)
   const runs = summarize(events).map((run) => ({
     playbook: run.playbook,
-    activationId: run.activationId,
+    bindingId: run.bindingId,
     updated: run.updated,
     members: run.roster.map((m) => m.id),
     posts: run.posts,
@@ -82,7 +82,7 @@ function catalog(harness: string, homes: Map<string, string>) {
       const key = session + '/' + playbook
       stale.delete(key)
       let board = boards.get(key)
-      if (!board || board.updated !== updated || board.activationId !== info.activationId) {
+      if (!board || board.updated !== updated || board.bindingId !== info.bindingId) {
         try {
           board = { ...info, ...readBoardCounts(harness, session, playbook) }
           boards.set(key, board)
@@ -168,10 +168,9 @@ export async function inspect(harness: string, session?: string) {
         const saved = new Set(new URLSearchParams(query).getAll('board'))
         const linked = new Set<string>()
         for (const event of data.events)
-          if (event.type === 'playbook.activated' && saved.has(event.playbook))
-            linked.add(event.activationId)
+          if (event.type === 'playbook.opened' && saved.has(event.playbook)) linked.add(event.bindingId)
         for (const event of data.events)
-          if (event.type === 'board.published' && linked.has(event.activationId)) delete event.input
+          if (event.type === 'board.published' && linked.has(event.bindingId)) delete event.input
         res.end(JSON.stringify({ ...data, runs: summarize(data.events) }))
       } else deny()
     } catch {

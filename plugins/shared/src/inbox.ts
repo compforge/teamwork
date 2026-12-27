@@ -3,25 +3,14 @@ import {
   type Client,
   type ClientInput,
   type MemberObserver,
+  type Harness,
 } from '@compforge/teamwork'
-
-export interface BackendInput extends ClientInput {
-  ready(): void
-  activity: MemberObserver['onActivity']
-}
-
-export interface Backend {
-  readonly probes?: Client['probes']
-  run(input: BackendInput): Promise<string>
-  steer?(text: string): Promise<boolean>
-  close(): Promise<void>
-}
 
 /** @spec These plugins serialize native turns. Core only waits for inbox admission.
  * @case id=late-steer,desc=turn finishes during steering,expect=settle the offer before reusing the session
  * @link docs/harness.md#client-契约
  */
-export function memberClient(observer: MemberObserver, backend: Backend): Client {
+export function memberClient(observer: MemberObserver, harness: Harness): Client {
   type Entry = { input: ClientInput; steer: boolean }
   const inbox: Entry[] = []
   let closed = false
@@ -36,13 +25,13 @@ export function memberClient(observer: MemberObserver, backend: Backend): Client
     let steering: Promise<void> | undefined
 
     async function consume() {
-      while (!closed && !ended && backend.steer) {
+      while (!closed && !ended && harness.steer) {
         const entry = inbox[0]
         if (!entry?.steer || entry.input.task !== input.task) return
         const settle = observer.onSteer(entry.input)
         let outcome: 'accepted' | 'declined' | 'unknown'
         try {
-          outcome = (await backend.steer(entry.input.input)) ? 'accepted' : 'declined'
+          outcome = (await harness.steer(entry.input.input)) ? 'accepted' : 'declined'
         } catch {
           outcome = 'unknown'
         }
@@ -56,7 +45,7 @@ export function memberClient(observer: MemberObserver, backend: Backend): Client
       }
     }
     function pump() {
-      if (!backend.steer || steering || ended || !inbox[0]?.steer || inbox[0].input.task !== input.task)
+      if (!harness.steer || steering || ended || !inbox[0]?.steer || inbox[0].input.task !== input.task)
         return
       steering = consume().finally(() => {
         steering = undefined
@@ -66,7 +55,7 @@ export function memberClient(observer: MemberObserver, backend: Backend): Client
     try {
       let result: string
       try {
-        result = await backend.run({
+        result = await harness.run({
           ...input,
           ready() {
             if (ended || closed) return
@@ -113,13 +102,13 @@ export function memberClient(observer: MemberObserver, backend: Backend): Client
     }
   }
   return {
-    probes: backend.probes,
+    probes: harness.probes,
     run: (input) => admit(input, false),
     steer: (input) => admit(input, true),
     async close() {
       closed = true
       inbox.length = 0
-      await backend.close()
+      await harness.close()
     },
   }
 }

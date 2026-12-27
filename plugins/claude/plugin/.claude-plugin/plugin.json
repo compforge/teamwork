@@ -1,0 +1,5 @@
+{
+  "name": "teamwork",
+  "version": "0.1.0",
+  "description": "Run Playbook teams with Claude Code and ACP members on a shared Board."
+}

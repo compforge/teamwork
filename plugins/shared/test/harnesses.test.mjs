@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadPlaybook, resolveHarnesses, codexHome, roleConfig } from '../dist/index.js'
+import { loadPlaybook, codexHome, roleConfig } from '@compforge/teamwork'
+import { resolveHarnesses } from '../dist/index.js'
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'named-harnesses-'))
@@ -16,7 +17,7 @@ async function fixture(t) {
   })
   const resolve = async (config, host = 'codex') => {
     await writeFile(file, JSON.stringify(config))
-    return resolveHarnesses(structuredClone(pb), host, { file })
+    return resolveHarnesses(structuredClone(pb), host, { file, nativeEnv: host === 'codex' })
   }
   return { pb, file, resolve }
 }
@@ -27,15 +28,15 @@ test('names resolve locally and host defaults remain independent of same-name ov
   const name = 'codex'
   const named = { name, type: 'codex', env: { CODEX_HOME: '/example/second' }, command: ['codex-acp'] }
   const harnesses = [named]
-  const defaults = await resolveHarnesses(pb, 'codex', { file })
+  const defaults = await resolveHarnesses(pb, 'codex', { file, nativeEnv: true })
   assert.equal(defaults.get('developer').codexHomeId, codexHome().id)
   pb.roles.get('developer').config = { harness: name, models: ['keep'] }
   pb.roles.get('reviewer').config = { harness: 'native' }
   const fallback = await resolve({})
-  assert.equal(fallback.get('developer').backend, 'codex-app-server')
+  assert.equal(fallback.get('developer').native, true)
   const native = await resolve({ harnesses })
   const selected = native.get('developer')
-  assert.equal(selected.backend, 'codex-app-server')
+  assert.equal(selected.native, true)
   assert.equal(selected.name, name)
   assert.equal(selected.env.CODEX_HOME, '/example/second')
   assert.notEqual(selected.fingerprint, native.get('reviewer').fingerprint)
@@ -43,8 +44,8 @@ test('names resolve locally and host defaults remain independent of same-name ov
   assert.equal(native.get('reviewer').codexHomeId, codexHome().id)
   assert.equal(process.env.CODEX_HOME, current)
   const acp = await resolve({ harnesses }, 'dsh')
-  assert.equal(acp.get('developer').backend, 'acp')
-  assert.equal(acp.get('reviewer').backend, 'dsh')
+  assert.equal(acp.get('developer').native, false)
+  assert.equal(acp.get('reviewer').native, true)
   assert.deepEqual(acp.get('developer').command, named.command)
   await writeFile(
     file,
@@ -53,7 +54,7 @@ test('names resolve locally and host defaults remain independent of same-name ov
       roles: { 'patch-review/developer': { harness: 'another' } },
     }),
   )
-  await resolveHarnesses(pb, 'codex', { file })
+  await resolveHarnesses(pb, 'codex', { file, nativeEnv: true })
   assert.deepEqual(pb.roles.get('developer').config, { harness: 'another', models: ['keep'] })
   assert.throws(() => roleConfig({ env: { CODEX_HOME: '/other' } }), /Unknown/)
 })
@@ -125,5 +126,5 @@ test('built-ins use the matching type, named variants inherit the adapter and ex
   reviewer.config = {}
   const explicit = await resolveHarnesses(pb, 'dsh', options)
   assert.deepEqual(explicit.get('developer').command, ['explicit'])
-  assert.equal(explicit.get('reviewer').backend, 'dsh')
+  assert.equal(explicit.get('reviewer').native, true)
 })

@@ -6,33 +6,25 @@ import { McpServer, type ServerContext } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   ExecutionUnconfirmed,
-  BoardBinding,
+  PlaybookSession,
   ClientRegistry,
   journal,
   listBoards,
   discover,
   guidance,
-  resolveHarnesses,
   codexHome,
   Teamwork,
+  MainClient,
   type Role,
   type Playbook,
 } from '@compforge/teamwork'
-import {
-  registerAcpClients,
-  installedAdapters,
-  memberClient,
-  leaderTools,
-  LeaderBoards,
-  diagnostic,
-  output,
-} from '@compforge/teamwork-acp'
-
-import { CodexMainClient } from './main.js'
-import { CodexClient } from './client.js'
+import { registerAcpClients, installedAdapters, diagnostic, output } from '@compforge/teamwork-acp'
+import { resolveHarnesses, memberClient, leaderTools, LeaderBoards } from '@compforge/teamwork-shared'
+import { CodexHost } from './main.js'
+import { CodexHarness } from './harness.js'
 import { observeLeader } from './observe.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.27.2' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.28.0' })
 const leaders = new Map<string, LeaderSession>()
 let stopping = false
 
@@ -60,6 +52,7 @@ const readInstructions =
 
 class LeaderSession {
   readonly team: Teamwork
+  readonly host: CodexHost
   readonly boards: LeaderBoards
   private hooks?: Promise<(() => void) | undefined>
   private readonly history: ReturnType<typeof journal>
@@ -68,11 +61,11 @@ class LeaderSession {
     readonly cwd: string,
   ) {
     this.history = journal('codex', id)
-    this.team = new Teamwork(
-      new ClientRegistry(),
-      new CodexMainClient((name) => !!this.team.boards.get(name)?.mainReminderDue),
-      { harness: 'codex', session: id },
-    )
+    this.host = new CodexHost((name) => !!this.team.sessions.get(name)?.mainReminderDue)
+    this.team = new Teamwork(new ClientRegistry(), new MainClient(this.host), {
+      harness: 'codex',
+      session: id,
+    })
     this.boards = new LeaderBoards(
       this.team,
       cwd,
@@ -81,7 +74,10 @@ class LeaderSession {
     )
   }
   private async open(playbook: Playbook, signal: AbortSignal) {
-    const harnesses = await resolveHarnesses(playbook, 'codex', { adapters: installedAdapters })
+    const harnesses = await resolveHarnesses(playbook, 'codex', {
+      adapters: installedAdapters,
+      nativeEnv: true,
+    })
     const name = playbook.name
     signal.throwIfAborted()
     const run = this.team.open(playbook, {
@@ -95,9 +91,9 @@ class LeaderSession {
     })
     for (const role of playbook.roles.values()) {
       const harness = harnesses.get(role.id)
-      if (harness?.backend === 'codex-app-server')
-        this.team.clients.register(role.identity, ({ metadata: { id }, signal }, observer) =>
-          memberClient(observer, new CodexClient({ run, id, signal }, this.cwd, harness.env)),
+      if (harness?.native)
+        this.team.clients.register(role.identity, ({ metadata: { id } }, observer, signal) =>
+          memberClient(observer, new CodexHarness({ run, id, signal }, this.cwd, harness.env)),
         )
     }
     registerAcpClients(
@@ -120,14 +116,18 @@ class LeaderSession {
       return undefined
     })
     await this.hooks
-    console.error('Teamwork opened', name, run.id, 'roles', harnesses.size)
+    console.error('Teamwork opened', name, run.bindingId, 'roles', harnesses.size)
     return run
   }
 
-  /** @spec Recover guidance for the Leader without reactivating. */
-  instructions(run: BoardBinding) {
+  /** @spec Recover guidance for the Leader without reopening the Board. */
+  instructions(run: PlaybookSession) {
     const instructions = guidance({ run, id: 'main' }, skills(run.role('main')))
-    return readInstructions + '\n\n' + instructions
+    return [
+      readInstructions,
+      'When only required feedback remains, call wait_updates. Process notices, reassess on timeout and verify results on idle.',
+      instructions,
+    ].join('\n\n')
   }
 
   async close(reason: string) {
@@ -173,7 +173,13 @@ server.registerTool(
   },
 )
 
-for (const tool of leaderTools) {
+const waitTool = {
+  name: 'wait_updates',
+  description:
+    'Wait for updates across all teams in this Main Session. Process notices, reassess on timeout and verify results on idle. Use seconds: 0 for an immediate check.',
+  inputSchema: z.strictObject({ seconds: z.number().int().min(0).max(45).optional() }),
+}
+for (const tool of [...leaderTools, waitTool]) {
   server.registerTool(
     tool.name,
     {
@@ -186,6 +192,12 @@ for (const tool of leaderTools) {
     async (args: Record<string, unknown> & { cwd?: string }, ctx: ServerContext) => {
       const { cwd, ...input } = args
       const leader = await session(ctx, cwd)
+      if (tool === waitTool) {
+        const { seconds = 45 } = waitTool.inputSchema.parse(input)
+        return output(
+          await leader.host.wait({ signal: ctx.mcpReq.signal, seconds, busy: () => leader.team.busy }),
+        )
+      }
       const result = await leader.boards.call(tool.name, input, ctx.mcpReq.signal)
       return output(result)
     },
