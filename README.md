@@ -49,7 +49,19 @@ Install `@compforge/dsh-teamwork` in DSH `0.3.0-rc.4`. Members use DSH child age
 
 ### Claude Code
 
-[Build from source](#build-from-source) and start Claude Code with `claude --plugin-dir /absolute/path/to/teamwork/dist/claude` in your project. Use `/teamwork:teamwork` to get started. The plugin requires Node.js and Claude Code with Mods support. Tested with Claude Code 2.1.358.
+Use Claude Code with Mods support (tested with 2.1.358) and Node.js 24 on PATH. The Git marketplace on `main` installs the built plugin from `dist-claude`.
+
+```sh
+claude plugin marketplace add https://github.com/compforge/teamwork.git
+claude plugin install teamwork@teamwork
+```
+
+Restart Claude Code and run `/teamwork:teamwork` in your project. To upgrade, refresh the marketplace and update the plugin, then restart Claude Code.
+
+```sh
+claude plugin marketplace update teamwork
+claude plugin update teamwork@teamwork
+```
 
 Native members reuse their agent within the running host. After a restart, the Board persists and members start fresh conversations with links to shared context.
 
@@ -123,6 +135,10 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm teamwork validate ./examples/patch-review
 ```
+
+### Claude Code local plugin
+
+After building, run `claude --plugin-dir /absolute/path/to/teamwork/dist/claude` in your project. Disable an installed copy first to avoid loading Teamwork twice.
 
 ### Codex local marketplace
 

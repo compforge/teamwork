@@ -37,34 +37,59 @@ function commitFiles(directory, branch, files, history, message) {
   return sha
 }
 
-export function stageCodex(directory, root, source, history, ref = 'refs/heads/dist-codex') {
+// @spec The manifest version identifies the immutable build for each host.
+// @case id=release-retry,desc=main rebuilds a published version,expect=keep the original distribution commit
+// @link AGENTS.md#开发验证与发布
+function stagePlugin(directory, root, source, history, ref, host, manifest, files) {
   init(directory)
-  const manifest = 'plugins/teamwork/.codex-plugin/plugin.json'
+  const branch = 'dist-' + host
   const { version } = JSON.parse(readFileSync(join(root, manifest), 'utf8'))
   if (history) {
-    git(directory, 'fetch', '-q', '--no-tags', history, ref + ':refs/heads/dist-codex')
-    const latest = JSON.parse(git(directory, 'show', 'dist-codex:' + manifest)).version
-    if (latest === version) return git(directory, 'rev-parse', 'dist-codex')
+    git(directory, 'fetch', '-q', '--no-tags', history, ref + ':refs/heads/' + branch)
+    const latest = JSON.parse(git(directory, 'show', branch + ':' + manifest)).version
+    if (latest === version) return git(directory, 'rev-parse', branch)
     if (!semver.gt(version, latest))
-      throw new Error('Expected a newer Codex plugin version than ' + latest)
+      throw new Error('Expected a newer ' + host + ' plugin version than ' + latest)
   }
-  const files = [
-    '.agents/plugins/marketplace.json',
-    manifest,
-    'plugins/teamwork/.mcp.json',
-    'plugins/teamwork/skills/teamwork/SKILL.md',
-    'plugins/teamwork/mcp/server.mjs',
-    'plugins/teamwork/hooks/hooks.json',
-    'plugins/teamwork/hooks/observe.mjs',
-    'plugins/teamwork/THIRD_PARTY_NOTICES.txt',
-  ]
   return commitFiles(
     directory,
-    'dist-codex',
-    Object.fromEntries(files.map((path) => [path, readFileSync(join(root, path))])),
+    branch,
+    Object.fromEntries([manifest, ...files].map((path) => [path, readFileSync(join(root, path))])),
     history,
-    'teamwork-codex@' + version + ' from ' + source,
+    'teamwork-' + host + '@' + version + ' from ' + source,
   )
+}
+
+export function stageCodex(directory, root, source, history, ref = 'refs/heads/dist-codex') {
+  return stagePlugin(
+    directory,
+    root,
+    source,
+    history,
+    ref,
+    'codex',
+    'plugins/teamwork/.codex-plugin/plugin.json',
+    [
+      '.agents/plugins/marketplace.json',
+      'plugins/teamwork/.mcp.json',
+      'plugins/teamwork/skills/teamwork/SKILL.md',
+      'plugins/teamwork/mcp/server.mjs',
+      'plugins/teamwork/hooks/hooks.json',
+      'plugins/teamwork/hooks/observe.mjs',
+      'plugins/teamwork/THIRD_PARTY_NOTICES.txt',
+    ],
+  )
+}
+
+export function stageClaude(directory, root, source, history, ref = 'refs/heads/dist-claude') {
+  return stagePlugin(directory, root, source, history, ref, 'claude', '.claude-plugin/plugin.json', [
+    'hooks/hooks.json',
+    'hooks/register.js',
+    'skills/teamwork/SKILL.md',
+    'tools.json',
+    'sidecar.mjs',
+    'THIRD_PARTY_NOTICES.txt',
+  ])
 }
 
 export function stageDsh(directory, plugin, source, history, refs = 'refs/heads') {
@@ -152,16 +177,17 @@ export function stageDsh(directory, plugin, source, history, refs = 'refs/heads'
  * @link AGENTS.md#开发验证与发布
  */
 function distribute(host, output) {
-  if (host !== 'codex' && host !== 'dsh') throw new Error('Expected codex or dsh')
+  if (!['codex', 'dsh', 'claude'].includes(host)) throw new Error('Expected codex, dsh or claude')
   const dir = mkdtempSync(join(tmpdir(), 'teamwork-git-'))
   try {
-    const branches = host === 'codex' ? ['dist-codex'] : ['dist-dsh', 'gh-pages']
+    const branches = host === 'dsh' ? ['dist-dsh', 'gh-pages'] : ['dist-' + host]
     const remote = 'refs/remotes/origin'
     const refs = branches.map((branch) => remote + '/' + branch)
     const history =
       output && git('.', 'for-each-ref', '--format=%(refname)', ...refs) ? resolve('.') : undefined
     const source = git('.', 'rev-parse', 'HEAD')
     if (host === 'codex') stageCodex(dir, 'dist/codex', source, history, refs[0])
+    else if (host === 'claude') stageClaude(dir, 'dist/claude', source, history, refs[0])
     else stageDsh(dir, 'plugins/dsh', source, history, remote)
 
     const sha = git(dir, 'rev-parse', branches[0])
