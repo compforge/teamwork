@@ -11,9 +11,9 @@ import {
   type InferArgs,
 } from '@deepseek-ai/dsh-tools'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
-import { discover, listBoards, guidance, type Role } from '@compforge/teamwork'
+import { discover, listBoards, guidance, type Role, type PlaybookSession } from '@compforge/teamwork'
 import { z } from 'zod'
-import { messageTools, leaderTools, LeaderBoards } from '@compforge/teamwork-acp'
+import { messageTools, leaderTools, LeaderBoards } from '@compforge/teamwork-shared'
 
 import { nativeSessions } from './sessions.js'
 
@@ -52,6 +52,12 @@ export function apply(ctx: Context) {
   const childSkills = new WeakMap<Agent, string>()
   const managers = new WeakMap<Agent, LeaderBoards>()
 
+  function leaderGuidance(run: PlaybookSession) {
+    return (
+      guidance({ run, id: 'main' }, roleSkills.get(run.playbook.leader) ?? '') +
+      '\nWhen only required feedback remains, end this turn. Teamwork will notify you directly.'
+    )
+  }
   function manager(agent: Agent) {
     const cwd = ctx.workingDirectory.get(agent.session)
     if (ctx.workingDirectory.host(agent.session))
@@ -69,7 +75,7 @@ export function apply(ctx: Context) {
         roleSkills.set(pb.leader, await skills(agent, pb.leader))
         return open(agent, team, pb, signal)
       },
-      (run) => guidance({ run, id: 'main' }, roleSkills.get(run.playbook.leader) ?? ''),
+      leaderGuidance,
     )
     managers.set(agent, boards)
     return boards
@@ -168,11 +174,8 @@ export function apply(ctx: Context) {
       const s = seat(agent)
       if (s) return guidance(s, childSkills.get(agent) ?? '')
       const boards = managers.get(agent)
-      const teams = boards && [...boards.team.boards.values()]
-      if (teams?.length)
-        return teams
-          .map((run) => guidance({ run, id: 'main' }, roleSkills.get(run.playbook.leader) ?? ''))
-          .join('\n\n')
+      const teams = boards && [...boards.team.sessions.values()]
+      if (teams?.length) return teams.map(leaderGuidance).join('\n\n')
       const entries = catalogs.get(agent)?.entries
       if (!entries?.length) return ''
       return (

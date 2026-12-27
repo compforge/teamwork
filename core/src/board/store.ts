@@ -1,3 +1,4 @@
+import type { SessionRef } from '../runtime/session.js'
 import { initialStatus } from '../runtime/member.js'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -7,28 +8,18 @@ import type { Message } from './message.js'
 import type { BoardMember, Goal } from './index.js'
 import { indexPosts, operation, readPost, selectPosts, type BoardQuery } from './messages.js'
 
-export interface BoardScope {
+export interface HostSessionRef {
   harness: string
   session: string
 }
-interface MemberSession {
-  id: string
-  backend: string
-  harness: string
-  harnessType?: string
-  fingerprint?: string
-  models?: string[]
-  cwd?: string
-}
-
-export interface BoardInfo extends BoardScope {
+export interface BoardInfo extends HostSessionRef {
   playbook: string
-  activationId: string
+  bindingId: string
   updated: string
 }
 export interface BoardOperation {
   time: string
-  activationId: string
+  bindingId: string
   zone: 'members' | 'goals' | 'messages'
   action: string
   member: string
@@ -61,7 +52,7 @@ function directory(...ids: string[]) {
   return join(homedir(), '.teamwork', 'sessions', ...ids)
 }
 
-function open(scope: BoardScope | undefined, playbook: string, readOnly: boolean) {
+function open(scope: HostSessionRef | undefined, playbook: string, readOnly: boolean) {
   // Discovery and validation never open a database.
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
   if (!scope) return new DatabaseSync(':memory:')
@@ -88,21 +79,22 @@ function active(owner: number | null) {
 
 function info(db: DatabaseSync) {
   return db
-    .prepare('SELECT activation AS activationId, updated, owner, members FROM board WHERE id=1')
-    .get() as
-    { activationId: string; updated: string; owner: number | null; members: string } | undefined
+    .prepare('SELECT activation AS bindingId, updated, owner, members FROM board WHERE id=1')
+    .get() as { bindingId: string; updated: string; owner: number | null; members: string } | undefined
 }
 
-function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
+function state(db: DatabaseSync, scope: HostSessionRef, playbook: string) {
   const meta = info(db)
   if (!meta) throw new Error('No saved Board')
   // Session references share the roster commit but never enter public Board views.
-  const stored: (BoardMember & { sessionRef?: MemberSession })[] = JSON.parse(meta.members)
-  const sessions = new Map<string, MemberSession>()
+  const stored: (BoardMember & { sessionRef?: SessionRef; backend?: string })[] = JSON.parse(
+    meta.members,
+  )
+  const sessions = new Map<string, SessionRef>()
   const live = active(meta.owner)
   const members = stored
     .filter((m) => live || m.joinedAt)
-    .map(({ sessionRef, ...member }) => {
+    .map(({ sessionRef, backend: _legacyBackend, ...member }) => {
       if (sessionRef) sessions.set(member.identity, sessionRef)
       return member
     })
@@ -138,7 +130,7 @@ function state(db: DatabaseSync, scope: BoardScope, playbook: string) {
   const board = {
     ...scope,
     playbook,
-    activationId: meta.activationId,
+    bindingId: meta.bindingId,
     updated: meta.updated,
     members,
     goals,
@@ -162,13 +154,18 @@ function inspect<T>(
   }
 }
 
-export function readStoredMessages(scope: BoardScope, name: string, query: BoardQuery, ids?: string[]) {
+export function readStoredMessages(
+  scope: HostSessionRef,
+  name: string,
+  query: BoardQuery,
+  ids?: string[],
+) {
   return inspect(scope.harness, scope.session, name, (db) =>
     ids ? { messages: ids.map((id) => readPost(db, id)) } : selectPosts(db, query).previews(),
   )
 }
 
-export function readBoardState(scope: BoardScope, name: string) {
+export function readBoardState(scope: HostSessionRef, name: string) {
   if (!existsSync(join(directory(scope.harness, scope.session, name), 'board.sqlite'))) return
   return inspect(scope.harness, scope.session, name, (_, board) => board)
 }
@@ -256,8 +253,7 @@ export function listBoards(harness: string, mainSession?: string): BoardInfo[] {
       try {
         if (!db.prepare("SELECT name FROM sqlite_master WHERE name='board'").get()) continue
         const meta = info(db)
-        if (meta)
-          boards.push({ ...scope, playbook, updated: meta.updated, activationId: meta.activationId })
+        if (meta) boards.push({ ...scope, playbook, updated: meta.updated, bindingId: meta.bindingId })
       } finally {
         db.close()
       }
@@ -268,16 +264,16 @@ export function listBoards(harness: string, mainSession?: string): BoardInfo[] {
 
 /**
  * @spec One writer per harness/session/playbook. Readers see the roster and operation log at a single commit.
- * @case id=dead-host,desc=writer terminated without exit,expect=next activation restores the roster and session references without live grants
+ * @case id=dead-host,desc=writer terminated without exit,expect=next open restores the roster and session references without live grants
  * @link docs/board.md#持久化与恢复
  */
-export class BoardStore {
+export class PlaybookSessionStore {
   private db: DatabaseSync
-  sessions = new Map<string, MemberSession>()
+  sessions = new Map<string, SessionRef>()
   constructor(
-    private scope: BoardScope | undefined,
+    private scope: HostSessionRef | undefined,
     private playbook: string,
-    activationId: string,
+    bindingId: string,
   ) {
     this.db = open(scope, playbook, false)
     try {
@@ -292,7 +288,7 @@ export class BoardStore {
         .prepare(
           "INSERT INTO board VALUES (1,?,?,?,'[]') ON CONFLICT(id) DO UPDATE SET activation=excluded.activation,owner=excluded.owner,updated=excluded.updated",
         )
-        .run(activationId, new Date().toISOString(), process.pid)
+        .run(bindingId, new Date().toISOString(), process.pid)
       this.db.exec('COMMIT')
     } catch (e) {
       this.db.close()

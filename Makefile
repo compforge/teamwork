@@ -5,17 +5,17 @@ build:
 	pnpm build
 
 lint:
-	pnpm exec prettier --check "{core,plugins/*,cli}/src/**/*.ts" "{core,plugins/*,cli}/test/**/*.mjs" "cli/web/*" "scripts/*.mjs" "plugins/codex/build.mjs" "cli/build.mjs"
+	pnpm exec prettier --check "{core,plugins/*,cli}/src/**/*.ts" "{core,plugins/*,cli}/test/**/*.mjs" "cli/web/*" "scripts/*.mjs" "plugins/codex/build.mjs" "plugins/claude/build.mjs" "plugins/claude/plugin/hooks/*.js" "cli/build.mjs"
 	pnpm check
 
 # Exercise shared code and just the host being published.
-.PHONY: verify-codex verify-dsh
-verify-codex verify-dsh: verify-%:
-	pnpm exec prettier --check "{core,cli,plugins/acp,plugins/$*}/src/**/*.ts" "{core,cli,plugins/acp,plugins/$*}/test/**/*.mjs" "cli/web/*" scripts/distribution.mjs scripts/$*.test.mjs cli/build.mjs $(wildcard plugins/$*/build.mjs)
+.PHONY: verify-codex verify-dsh verify-claude
+verify-codex verify-dsh verify-claude: verify-%:
+	pnpm exec prettier --check "{core,cli,plugins/shared,plugins/acp,plugins/$*}/src/**/*.ts" "{core,cli,plugins/shared,plugins/acp,plugins/$*}/test/**/*.mjs" "cli/web/*" scripts/distribution.mjs scripts/bundle.mjs $(wildcard plugins/$*/plugin/hooks/*.js) scripts/$*.test.mjs cli/build.mjs $(wildcard plugins/$*/build.mjs)
 	pnpm exec tsc -b cli plugins/$*
 	pnpm --filter ./cli bundle
 	pnpm --filter ./plugins/$* bundle
-	node --test core/test/*.test.mjs cli/test/*.test.mjs plugins/$*/test/*.test.mjs scripts/$*.test.mjs
+	node --test core/test/*.test.mjs cli/test/*.test.mjs plugins/shared/test/*.test.mjs plugins/$*/test/*.test.mjs scripts/$*.test.mjs
 
 test:
 	pnpm test

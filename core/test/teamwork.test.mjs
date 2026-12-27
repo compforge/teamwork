@@ -1,4 +1,4 @@
-import { ScriptedClients } from './clients.mjs'
+import { ScriptedClients, testMain } from './clients.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, cp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises'
@@ -7,14 +7,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
-  MainClient,
   discover,
   loadPlaybook,
   delegationDisabled,
   guidance,
   PlaybookError,
   ExecutionUnconfirmed,
-  BoardBinding,
+  PlaybookSession,
   executionConfig,
   roleConfig,
   summarize,
@@ -36,7 +35,7 @@ async function setup(t, execute = async () => 'done', definition) {
     events = [],
     notices = []
   const playbook = definition ?? (await loadPlaybook(example))
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     clients: new ScriptedClients(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
       run({ input, signal, activity }) {
@@ -45,7 +44,7 @@ async function setup(t, execute = async () => 'done', definition) {
       },
     })),
     observe: (event) => events.push(event),
-    main: new MainClient(({ input }) => notices.push(input)),
+    main: testMain(({ input }) => notices.push(input)),
     log() {},
   })
   t.after(() => run.close())
@@ -64,7 +63,7 @@ test('named members reuse their declaration, serialize independently and report 
     calls = [],
     turns = []
   const playbook = await loadPlaybook(example)
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     clients: new ScriptedClients(({ metadata: { id }, spec: { role } }) => ({
       async close() {},
       run({ input, deliveryId }) {
@@ -74,7 +73,7 @@ test('named members reuse their declaration, serialize independently and report 
         return turn.promise
       },
     })),
-    main: new MainClient(({ input }) => notices.push(input)),
+    main: testMain(({ input }) => notices.push(input)),
     log() {},
     observe(event) {
       events.push(event)
@@ -470,7 +469,7 @@ test('only the Playbook location and entry file participate in discovery', async
   )
 })
 
-test('catalog deduplicates symlinked roots and validates roles only on activation', async (t) => {
+test('catalog deduplicates symlinked roots and validates roles only on open', async (t) => {
   const base = await folder(t)
   const home = join(base, 'home')
   for (const root of [base, home]) {
@@ -762,7 +761,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   const calls = []
   const host = {
     log() {},
-    main: new MainClient(() => {}),
+    main: testMain(),
     clients: new ScriptedClients(({ metadata: { id } }) => ({
       async close() {},
       async run({ input }) {
@@ -771,7 +770,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
       },
     })),
   }
-  run = new BoardBinding(playbook, 'Goal', host, scope)
+  run = new PlaybookSession(playbook, 'Goal', host, scope)
   const api = run.sendMessage('main', { content: 'API', receivers: ['developer@api'] }).receivers[0]
   const ui = run.sendMessage('main', { content: 'UI', receivers: ['developer@ui'] }).receivers[0]
   await tick()
@@ -783,7 +782,7 @@ test('a reply finds the matching publisher after reentry without replaying work'
   await tick()
   run.close()
   calls.length = 0
-  run = new BoardBinding(playbook, 'Goal', host, scope)
+  run = new PlaybookSession(playbook, 'Goal', host, scope)
   await tick()
   assert.deepEqual(calls, [])
   const reply = async (ref, target) => {

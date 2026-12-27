@@ -1,4 +1,4 @@
-import { ScriptedClients } from './clients.mjs'
+import { ScriptedClients, testMain } from './clients.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
@@ -6,9 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as tick } from 'node:timers/promises'
 import {
-  MainClient,
   loadPlaybook,
-  BoardBinding,
+  PlaybookSession,
   journal,
   summarize,
   sessions,
@@ -26,7 +25,7 @@ async function fixture(t) {
   return join(dir, '.teamwork/sessions/codex')
 }
 
-test('activation records file provenance without workspace paths or definition text', async (t) => {
+test('opening records file provenance without workspace paths or definition text', async (t) => {
   await fixture(t)
   const playbook = await loadPlaybook({
     source: 'project',
@@ -34,9 +33,9 @@ test('activation records file provenance without workspace paths or definition t
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'sources', 'metadata')
-  new BoardBinding(playbook, 'Check dates', {
+  new PlaybookSession(playbook, 'Check dates', {
     observe: log.record,
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   }).close()
   await log.flush()
@@ -64,7 +63,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
     directory: 'examples/patch-review',
   })
   const log = journal('codex', 'session', 'full')
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     observe: log.record,
     clients: new ScriptedClients(({ spec: { role } }) => ({
       async close() {},
@@ -72,7 +71,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
         return 'done'
       },
     })),
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   run.sendMessage('main', { content: 'start', receivers: ['developer'] }).receivers[0]
@@ -90,7 +89,7 @@ test('fan-in retains both causes and later assignments still dispatch', async (t
   const { events, skipped } = await readEvents('codex', 'session')
   assert.equal(skipped, 0)
   const [stats] = summarize(events)
-  assert.equal(events[0].type, 'playbook.activated')
+  assert.equal(events[0].type, 'playbook.opened')
   assert.equal(events[0].playbook, 'patch-review')
   assert.equal(events.at(-1).type, 'playbook.closed')
   assert.equal(stats.playbook, 'patch-review')
@@ -121,10 +120,10 @@ test('live and recorded rosters follow actual membership across receipts and lat
   t.mock.timers.enable({ apis: ['Date'] })
   const events = []
   let turn = Promise.withResolvers()
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     observe: (e) => events.push(e),
     clients: new ScriptedClients(() => ({ async close() {}, run: () => turn.promise })),
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   t.after(() => run.close())
@@ -165,7 +164,7 @@ test('activity, published progress and reminders have independent clocks', async
   const events = []
   let activity
   const turn = Promise.withResolvers()
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     observe: (event) => events.push(event),
     clients: new ScriptedClients(() => ({
       async close() {},
@@ -174,7 +173,7 @@ test('activity, published progress and reminders have independent clocks', async
         return turn.promise
       },
     })),
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   t.after(() => run.close())
@@ -233,11 +232,11 @@ test('delegation counts pending work without counting heartbeat reminders', () =
         type: 'member.queued',
         deliveryId: 'a',
         trigger: { kind: 'heartbeat', postIds: ['request'] },
-        activationId: 'second',
+        bindingId: 'second',
       },
       { type: 'playbook.closed', reason: 'exit' },
     ].map((e, i) => ({
-      activationId: 'first',
+      bindingId: 'first',
       role: 'editor',
       id: String(i),
       time: new Date(i * 1000).toISOString(),
@@ -258,13 +257,13 @@ test('goal history replays creation times and completion without disclosing omit
   })
   const full = journal('codex', 'full', 'full')
   const metadata = journal('codex', 'metadata', 'metadata')
-  const run = new BoardBinding(playbook, 'shared initial goal', {
+  const run = new PlaybookSession(playbook, 'shared initial goal', {
     observe(e) {
       full.record(e)
       metadata.record(e)
     },
     clients: new ScriptedClients(() => ({ async close() {}, run: async () => 'done' })),
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   const added = run.board.upsertGoal('main', 'another goal')
@@ -306,7 +305,7 @@ test('goal history replays creation times and completion without disclosing omit
 
 test('human prompts mask complete credential values before the journal writes them', async (t) => {
   const root = await fixture(t)
-  const event = { type: 'user.input', activationId: 'first', time: new Date().toISOString(), id: 'a' }
+  const event = { type: 'user.input', bindingId: 'first', time: new Date().toISOString(), id: 'a' }
   const ordinary = 'Check token_count=3, notasecret=example and password_policy: strict. 继续。'
   const input = [
     ordinary,
@@ -365,7 +364,7 @@ test('recording is private, tolerates an incomplete UTF-8 tail and isolates sess
   const root = await fixture(t)
   const event = {
     type: 'board.published',
-    activationId: 'first',
+    bindingId: 'first',
     time: new Date().toISOString(),
     role: 'main',
     id: 'a',
@@ -405,7 +404,7 @@ test('an unavailable observer cannot stop a member or hide a failed message', as
     directory: 'examples/patch-review',
   })
   const events = []
-  const run = new BoardBinding(playbook, 'Goal', {
+  const run = new PlaybookSession(playbook, 'Goal', {
     observe: (e) => {
       if (e.type === 'member.queued') throw new Error('write failed')
       events.push(e)
@@ -416,7 +415,7 @@ test('an unavailable observer cannot stop a member or hide a failed message', as
         throw new Error('member failed')
       },
     })),
-    main: new MainClient(() => {}),
+    main: testMain(),
     log() {},
   })
   run.sendMessage('main', { content: 'test', receivers: ['developer'] }).receivers[0]
@@ -425,4 +424,26 @@ test('an unavailable observer cannot stop a member or hide a failed message', as
   const [stats] = summarize(events)
   assert.equal(stats.roles.find((r) => r.id === 'developer').failed, 1)
   assert.match(run.status().members[1].failure, /member failed/)
+})
+
+test('previous journals and current events share the same binding projection', async (t) => {
+  const root = await fixture(t)
+  const log = journal('codex', 'legacy', 'metadata')
+  const stamp = { time: new Date().toISOString(), bindingId: 'new', role: 'main' }
+  log.record({ ...stamp, id: 'one', type: 'user.input' })
+  await log.flush()
+  const old = {
+    time: stamp.time,
+    id: 'old',
+    activationId: 'previous',
+    type: 'playbook.activated',
+    playbook: 'archived',
+    roles: [],
+  }
+  await appendFile(join(root, 'legacy/events.jsonl'), JSON.stringify(old) + '\n')
+  const { events, skipped } = await readEvents('codex', 'legacy')
+  assert.equal(skipped, 0)
+  assert.equal(events[1].bindingId, 'previous')
+  assert.equal(events[1].type, 'playbook.opened')
+  assert.equal(summarize(events).find((run) => run.bindingId === 'previous').playbook, 'archived')
 })

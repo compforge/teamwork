@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
-import { messageTools } from './messages.js'
+import { messageTools } from '@compforge/teamwork-shared'
 import type { Seat } from '@compforge/teamwork'
 
 export function output(value: unknown) {

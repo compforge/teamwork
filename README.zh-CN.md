@@ -2,7 +2,7 @@
 
 # Teamwork
 
-在 Codex 或 DeepSeek Harness（DSH）里交付一个目标，让多个 Agent 按分工协作。你继续和当前 Agent 对话。它担任 Leader，负责明确目标、分派工作、裁决分歧和验收结果。
+在 Codex、Claude Code 或 DeepSeek Harness（DSH）里交付一个目标，让多个 Agent 按分工协作。你继续和当前 Agent 对话。它担任 Leader，负责明确目标、分派工作、裁决分歧和验收结果。
 
 [Playbook](https://github.com/compforge/playbooks) 描述团队有哪些角色、各自做什么、关心什么变化。你可以按角色选择模型。成员在各自的会话里工作，独立任务可以并行。团队在 Board 上共享目标、进展和成果。Teamwork 根据收件人和主题订阅投递消息，Leader 和其他成员都能按需参与。
 
@@ -47,6 +47,12 @@ codex plugin list -m teamwork
 - 在「插件 → 添加插件」粘贴 `https://github.com/compforge/teamwork.git#dist-dsh`。
 - 如需通过索引接收更新，在「实验性插件」开启「自定义插件索引」，进入「插件 → 发现 → 添加索引源」，输入 `https://compforge.github.io/teamwork/index.json`，选择兼容版本。每个版本固定到一个 Git 提交。
 
+### Claude Code
+
+[从源码构建](#从源码构建)后，在项目目录运行 `claude --plugin-dir /绝对路径/teamwork/dist/claude`。用 `/teamwork:teamwork` 开始协作。插件需要 Node.js 和支持 Mods 的 Claude Code，已用 Claude Code 2.1.358 验证。
+
+同一成员在宿主运行期间复用原生子 Agent。重启后保留 Board，成员在新会话中根据线索回查共享上下文。
+
 ### 安装 Playbook
 
 只在可信项目中使用可信 Playbook。从本仓库根目录执行以下命令，将路径换成你的项目。选择尚未安装 `patch-review` 的项目。
@@ -69,7 +75,7 @@ cp -R examples/patch-review "$project/.agents/playbooks/"
 
 - **分工与兜底**。有合适角色且名额允许时，Leader 优先委派。缺少角色或无法委派时，Leader 说明限制并在权限内补位。独立评审和人工审批要求仍然有效。
 - **同时使用多个团队**。同一段主会话可以领导多个 Playbook。每个 Playbook 有独立的 Board。Leader 可查看各团队的角色、成员和目标，其他成员只能访问本团队。定向消息也对本团队所有成员可见。
-- **等待结果**。Leader 可以先推进独立工作，再用 `wait_updates` 等待各团队的进展。Codex 在当前轮次内等待，结束后需要新输入才能继续。DSH 可以主动唤醒 Leader。即使全员空闲，Leader 仍需验收。
+- **等待结果**。Codex 的 Leader 可以在当前轮次内用 `wait_updates` 等待各团队进展，轮次结束后需要新输入。DSH 和 Claude Code 会主动唤醒 Leader。全员空闲时仍需由 Leader 验收。
 - **裁决分歧**。两位成员在同一任务上反复往来时，Leader 会收到附带消息引用的[循环提醒](docs/board.md#loopcontroller)，消息照常投递。需要裁决时，Leader 在同一任务下发一条消息，直接把决定告诉双方。
 - **继续工作**。恢复原主会话后，可以说「继续之前的修复，先核对上次的改动」。Board 保留目标和消息。有新工作时，Teamwork 会尝试复用成员会话。旧队列不会重放，执行结果不明时先检查文件和外部操作。
 
@@ -86,7 +92,7 @@ cp -R examples/patch-review "$project/.agents/playbooks/"
 }
 ```
 
-将旧配置 `"model": "id"` 改为 `"models": ["id"]`。宿主配置整体覆盖角色的候选列表。每个成员首次按顺序选择第一个可用模型，重连时优先沿用上次成功使用的模型。所有候选都不可用时，向 Leader 报告阻塞。省略 `models` 时沿用角色配置或所选 Harness 的默认值。
+将旧配置 `"model": "id"` 改为 `"models": ["id"]`。宿主配置整体覆盖角色的候选列表。Claude Code 原生成员使用首个配置的模型。其他成员首次按顺序选择第一个可用模型，重连时优先沿用上次成功使用的模型。所有候选都不可用时，向 Leader 报告阻塞。省略 `models` 时沿用角色配置或所选 Harness 的默认值。
 
 角色的 `harness` 可直接引用 `codex`、`dsh`、`claude`、`gemini` 或 `opencode`，无需配置 `harnesses`。跨宿主需安装对应的 ACP 适配器。配置第二套 Codex 环境或将旧命令映射迁移到数组格式，见 [Harness 接入](docs/harness.md#角色配置)。
 
@@ -104,7 +110,7 @@ teamwork sessions
 teamwork view
 ```
 
-在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 查看消息如何在成员间传递，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`。
+在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 查看消息如何在成员间传递，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`，Claude Code 使用 `teamwork view --harness claude`。
 
 Board 在本机保存完整共享内容。关闭观测也会保留 Board。启用可选 Codex Hook 后，日志可能包含你发给 Leader 的原话。分享前请查阅[本地数据与隐私](docs/observation.md#本地数据与隐私)。
 

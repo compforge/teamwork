@@ -1,9 +1,10 @@
+import { testMain } from './clients.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { MainClient, discover, guidance, loadPlaybook, BoardBinding } from '../dist/index.js'
+import { discover, guidance, loadPlaybook, PlaybookSession } from '../dist/index.js'
 
 const manifest = '---\nspec: "0.4"\nname: demo\ndescription: Test\nroles: [editor]\n---\nLead'
 const role = '---\ndescription: Edit\n---\n'
@@ -55,7 +56,7 @@ test('canonical cwd through nearest Git root, otherwise cwd only, then user', as
   assert.deepEqual(playbook.roles.get('editor').config, { maxMembers: 0 })
 })
 
-test('an inaccessible catalog root prevents activation with incomplete layers', async (t) => {
+test('an inaccessible catalog root prevents opening with incomplete layers', async (t) => {
   const { home, cwd } = await fixture(t)
   const root = dirname(book(cwd))
   await mkdir(dirname(root))
@@ -127,7 +128,7 @@ test('members receive the selected paths for logical links across layers without
   await put(cwd, 'references/unlisted.txt', 'Supplement')
   await put(cwd, 'PLAYBOOK.md', manifest + ' [More](references/more/details(1).md)')
   const playbook = await load()
-  const run = new BoardBinding(playbook, 'Goal', { log() {}, main: new MainClient(() => {}) })
+  const run = new PlaybookSession(playbook, 'Goal', { log() {}, main: testMain() })
   t.after(() => run.close())
   const id = run.sendMessage('main', { content: 'Edit', receivers: ['editor'] }).receivers[0]
   for (const member of ['main', id]) {

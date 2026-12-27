@@ -9,7 +9,7 @@ import {
   resolveAddress,
   roleInstructions,
   type Teamwork,
-  type BoardBinding,
+  type PlaybookSession,
   type Playbook,
   type BoardQuery,
   type MessageInput,
@@ -33,13 +33,6 @@ const boardTools = messageTools.map((tool) => ({
   }),
 }))
 
-const waitTool = {
-  name: 'wait_updates',
-  description:
-    'Wait for updates across all teams in this Main Session. Call without arguments when only required work remains. Process updated notices, reassess on timeout, verify results on idle or end this turn on yield. Use seconds: 0 for an immediate check.',
-  inputSchema: z.strictObject({ seconds: z.number().int().min(0).max(45).optional() }),
-}
-
 const removeTool = {
   name: 'remove_member',
   description:
@@ -51,24 +44,24 @@ const removeTool = {
   }),
 }
 
-export const leaderTools = [...boardTools, waitTool, removeTool]
+export const leaderTools = [...boardTools, removeTool]
 
 /** @spec A Leader can inspect all teams without acquiring a writer. Only writes bind a Board.
  * @case id=mixed-post,desc=receivers on different Boards,expect=no publication or member launch
  * @link docs/board.md#共享上下文与工具
  */
 export class LeaderBoards {
-  private readonly opening = new Map<string, Promise<BoardBinding>>()
+  private readonly opening = new Map<string, Promise<PlaybookSession>>()
   constructor(
     readonly team: Teamwork,
     readonly cwd: string,
-    private readonly open: (pb: Playbook, signal: AbortSignal) => Promise<BoardBinding>,
-    private readonly instructions: (run: BoardBinding) => string,
+    private readonly open: (pb: Playbook, signal: AbortSignal) => Promise<PlaybookSession>,
+    private readonly instructions: (run: PlaybookSession) => string,
   ) {}
-  private async activate(definition: Playbook, signal: AbortSignal) {
+  private async ensureSession(definition: Playbook, signal: AbortSignal) {
     signal.throwIfAborted()
     const pb = definition.name
-    const live = this.team.boards.get(pb)
+    const live = this.team.sessions.get(pb)
     if (live) return live
     let pending = this.opening.get(pb)
     if (!pending) {
@@ -83,7 +76,7 @@ export class LeaderBoards {
     return loadPlaybook(entry)
   }
   private async directory(playbook?: string, includeInstructions?: boolean) {
-    const { boards } = this.team
+    const { sessions: boards } = this.team
     const catalog = await discover(this.cwd)
     const names = playbook
       ? [playbook]
@@ -122,7 +115,6 @@ export class LeaderBoards {
         return {
           playbook: name,
           warning,
-          activation: status?.activation,
           maxGoals: pb && (pb.config.maxGoals ?? 5),
           maxMembers: pb?.config.maxMembers,
           goal: status?.goal ?? saved?.goals[0]?.text,
@@ -145,19 +137,15 @@ export class LeaderBoards {
   }
   async call(name: string, raw: unknown, signal: AbortSignal): Promise<object> {
     signal.throwIfAborted()
-    if (name === waitTool.name) {
-      const { seconds = 45 } = waitTool.inputSchema.parse(raw)
-      return this.team.wait(signal, seconds)
-    }
     if (name === removeTool.name) {
       const { playbook, member, force } = removeTool.inputSchema.parse(raw)
-      const { boards } = this.team
+      const { sessions: boards } = this.team
       let run = boards.get(playbook)
       if (!run) {
         if (member === 'main') throw new Error('Cannot remove main')
         if (!boards.snapshot(playbook)?.members.some((m) => m.id === member))
           throw PlaybookError.unknownMember(member)
-        run = await this.activate(await this.definition(playbook), signal)
+        run = await this.ensureSession(await this.definition(playbook), signal)
       }
       signal.throwIfAborted()
       return run.removeMember('main', member, force)
@@ -168,7 +156,7 @@ export class LeaderBoards {
       includeInstructions?: boolean
       [key: string]: unknown
     }
-    const { boards, scope } = this.team
+    const { sessions: boards, scope } = this.team
     if (name === 'read_members') return this.directory(playbook, includeInstructions)
     if (name === 'read_goals') {
       if (playbook && !boards.get(playbook) && !boards.snapshot(playbook))
@@ -224,12 +212,11 @@ export class LeaderBoards {
           throw PlaybookError.unknownMember(address)
       }
     }
-    const run = await this.activate(definition, signal)
+    const run = await this.ensureSession(definition, signal)
     signal.throwIfAborted()
     const result = tool.call({ run, id: 'main' }, args)
     return {
       playbook: pb,
-      activation: run.id,
       instructions: this.instructions(run),
       warnings: run.playbook.warnings,
       ...result,

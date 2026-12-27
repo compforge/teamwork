@@ -11,7 +11,7 @@ import {
   journal,
   loadPlaybook,
   ClientRegistry,
-  BoardBinding,
+  PlaybookSession,
   readBoard,
   summarize,
 } from '@compforge/teamwork'
@@ -34,7 +34,7 @@ test('a message arriving during a turn retains its own delivery link', () => {
     { type: 'member.queued', deliveryId: 'q2', trigger },
     { type: 'member.idle' },
     { type: 'member.delivered', deliveryId: 'q2', method: 'run' },
-  ].map((e, id) => ({ id: String(id), role, activationId: 'a', time, ...e }))
+  ].map((e, id) => ({ id: String(id), role, bindingId: 'a', time, ...e }))
   const runs = summarize(events)
   assert.equal(runs[0].queued, 0)
   assert.deepEqual(runs[0].bySource, { direct: 1, subscription: 1 })
@@ -68,7 +68,7 @@ test('Overview groups queued triggers by declared role', () => {
       trigger: { kind: 'heartbeat', postIds: ['request'] },
     },
     { type: 'member.queued', role: 'editor', deliveryId: 'e', trigger: { kind: 'notice', postIds: [] } },
-  ].map((e, i) => ({ activationId: 'one', id: String(i), time: new Date(i * 1000).toISOString(), ...e }))
+  ].map((e, i) => ({ bindingId: 'one', id: String(i), time: new Date(i * 1000).toISOString(), ...e }))
   const runs = summarize(events)
   const { delegation } = project({ events, runs, boards: [] })
   assert.deepEqual(
@@ -95,7 +95,7 @@ test('Timeline ignores invalid timestamps when determining chart bounds', () => 
   const events = ['2026-12-01T10:00:00Z', 'bad timestamp'].map((time) => ({
     time,
     type: 'user.input',
-    activationId: 'a',
+    bindingId: 'a',
     id: time,
   }))
   const view = project({ events, runs: [], boards: [] })
@@ -213,11 +213,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const cli = fileURLToPath(new URL('../dist/index.js', import.meta.url))
   const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
   const log = journal('codex', 'thread', 'full')
-  const base = { time: new Date().toISOString(), activationId: 'first' }
+  const base = { time: new Date().toISOString(), bindingId: 'first' }
   log.record({
     ...base,
     id: 'one',
-    type: 'playbook.activated',
+    type: 'playbook.opened',
     playbook: 'example',
     roles: [{ id: 'main', watch: [] }],
   })
@@ -284,11 +284,11 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   }
   const reading = journal('codex', 'reading', 'full')
   const metadata = journal('codex', 'thread', 'metadata')
-  const second = { ...base, activationId: 'second' }
+  const second = { ...base, bindingId: 'second' }
   const launch = {
     ...second,
     id: 'launch',
-    type: 'playbook.activated',
+    type: 'playbook.opened',
     playbook: 'gallery',
     roles: [
       { id: 'main', watch: [] },
@@ -416,7 +416,6 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       phase: 'idle',
       pending: 0,
       joinedAt: second.time,
-      backend: 'codex-app-server',
       harness: 'second',
       harnessType: 'codex',
       conditions: [
@@ -442,7 +441,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     [[], [{ role: 'editor', deliveryId: 'q' }]],
   )
   assert.equal(posts[1].input, undefined)
-  assert.equal(posts[1].activationId, 'second')
+  assert.equal(posts[1].bindingId, 'second')
   reading.record({
     ...second,
     id: 'report',
@@ -487,11 +486,11 @@ test(
     })
     const host = {
       log() {},
-      main: new MainClient(() => {}),
+      main: new MainClient({ async run() {}, async close() {} }),
       clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     }
     const scope = { harness: 'codex', session: 'thread' }
-    const first = new BoardBinding(playbook, 'Original goal', host, scope)
+    const first = new PlaybookSession(playbook, 'Original goal', host, scope)
     first.board.completeGoal('main', first.board.goals('main')[0].id)
     assert.match(run('thread').stdout, /patch-review\/leader\/main · main · leader · idle · Joined /)
     assert.match(run('thread', '--history').stdout, /leader\/main · leader · goals · complete/)
@@ -500,7 +499,7 @@ test(
       content: 'Summer **exhibit**\n~~~\nsecond',
     })
     first.close()
-    const second = new BoardBinding(playbook, 'Check lighting', host, scope)
+    const second = new PlaybookSession(playbook, 'Check lighting', host, scope)
     second.board.read('main', message.id)
     const progress = second.sendMessage('main', {
       kind: 'progress',
@@ -508,7 +507,8 @@ test(
       content: 'Lighting checked',
     })
     second.close()
-    new BoardBinding(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
+    new PlaybookSession(playbook, 'Other harness', host, { ...scope, harness: 'dsh' }).close()
+    new PlaybookSession(playbook, 'Claude team', host, { ...scope, harness: 'claude' }).close()
     const current = json('thread')
     assert.deepEqual(
       current.messages.map((p) => p.id),
@@ -538,8 +538,8 @@ test(
     assert.equal(json('thread', '--kind', 'message').messages.length, 1)
     const history = json('thread', '--history')
     assert.deepEqual(
-      history.filter((op) => op.action === 'publish').map((op) => op.activationId),
-      [first.id, second.id],
+      history.filter((op) => op.action === 'publish').map((op) => op.bindingId),
+      [first.bindingId, second.bindingId],
     )
     assert.equal(
       json(
@@ -557,10 +557,11 @@ test(
       1,
     )
     assert.equal(json('thread', '--harness', 'dsh').goals[0].text, 'Other harness')
+    assert.equal(json('thread', '--harness', 'claude').goals[0].text, 'Claude team')
     assert.equal(run('thread', '--kind', 'bad').status, 1)
     assert.equal(run('thread', '--format', 'bad').status, 1)
     assert.match(run('--help').stdout, /--history/)
-    new BoardBinding({ ...playbook, name: 'gallery' }, 'Second Board', host, scope).close()
+    new PlaybookSession({ ...playbook, name: 'gallery' }, 'Second Board', host, scope).close()
     assert.match(run('thread').stderr, /--playbook/)
     assert.equal(json().length, 2)
     assert.deepEqual(json('thread', '--playbook', 'patch-review'), current)
@@ -610,7 +611,7 @@ test(
     assert.ok(view.groups[0].saved.has(message.id))
     assert.equal(view.groups[0].posts.length, 2)
 
-    const live = new BoardBinding(playbook, 'Labels', host, scope)
+    const live = new PlaybookSession(playbook, 'Labels', host, scope)
     const reports = Array.from({ length: 42 }, (_, i) => live.board.report('main', 'Label ' + i))
     const path = 'boards/thread/patch-review'
     const page = async (params = {}) => (await get(path + '?' + new URLSearchParams(params))).json()
@@ -688,23 +689,23 @@ test('Main Session joins Board actions to their journal entries once, even with 
   const events = []
   const host = {
     observe: (e) => events.push(e),
-    main: new MainClient(() => {}),
+    main: new MainClient({ async run() {}, async close() {} }),
     log() {},
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }
-  const first = new BoardBinding(pb, 'First goal', host, scope)
+  const first = new PlaybookSession(pb, 'First goal', host, scope)
   const updated = first.board.upsertGoal('main', 'Revised goal', first.board.goals('main')[0].id)
   first.board.completeGoal('main', first.board.goals('main')[0].id)
   const post = first.board.report('main', 'Evidence')
   first.close()
-  const second = new BoardBinding(pb, 'Next goal', host, scope)
+  const second = new PlaybookSession(pb, 'Next goal', host, scope)
   const api = second.sendMessage('main', { content: 'Continue', receivers: ['developer@api'] })
     .receivers[0]
   second.bound(api, 'test')
   second.board.read(api, post.id)
   second.board.read(api, post.id)
   second.close()
-  const other = new BoardBinding(
+  const other = new PlaybookSession(
     { ...pb, name: 'other' },
     'Separate',
     { ...host, observe: undefined },
@@ -758,13 +759,13 @@ test('Main Session joins Board actions to their journal entries once, even with 
   )
 })
 
-test('An unfinished interval stops at its own last observation across activations', () => {
+test('An unfinished interval stops at its own last observation across runs', () => {
   const role = 'developer'
   const start = '2026-01-01T00:00:00Z'
   const end = '2026-01-01T00:00:02Z'
   const events = [
     {
-      type: 'playbook.activated',
+      type: 'playbook.opened',
       roles: [
         { id: 'main', watch: [] },
         { id: role, watch: [] },
@@ -773,12 +774,12 @@ test('An unfinished interval stops at its own last observation across activation
     { type: 'member.busy', role },
     { type: 'member.reminder', role, time: end },
     {
-      type: 'playbook.activated',
+      type: 'playbook.opened',
       roles: [{ id: 'main', watch: [] }],
       time: '2026-01-02T00:00:01Z',
-      activationId: 'b',
+      bindingId: 'b',
     },
-  ].map((e, i) => ({ id: String(i), activationId: 'a', time: start, playbook: 'patch-review', ...e }))
+  ].map((e, i) => ({ id: String(i), bindingId: 'a', time: start, playbook: 'patch-review', ...e }))
   const { phaseIntervals } = project({ events, boards: [], runs: summarize(events) })
   assert.equal(timing(phaseIntervals[0], phaseIntervals[0].updated).work, 2000)
 })
@@ -943,7 +944,7 @@ test('Activity follows the projected phase across deliveries, silence, recovery 
     { type: 'member.faulted', reason: 'disconnected', faultId: 'fault' },
     { type: 'member.queued', deliveryId: 'blocked', trigger: { kind: 'direct' } },
     { type: 'playbook.closed', reason: 'shutdown' },
-  ].map((e, i) => ({ ...e, role, id: 'ev' + i, activationId: 'one', time: time(i) }))
+  ].map((e, i) => ({ ...e, role, id: 'ev' + i, bindingId: 'one', time: time(i) }))
   const [run] = summarize(events)
   const { phaseIntervals } = project({ events, runs: [run], boards: [] })
   assert.deepEqual(

@@ -1,0 +1,18 @@
+{
+  "name": "@compforge/teamwork-claude",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "node build.mjs"
+  },
+  "dependencies": {
+    "@compforge/teamwork": "workspace:*",
+    "@compforge/teamwork-shared": "workspace:*",
+    "@compforge/teamwork-acp": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  }
+}

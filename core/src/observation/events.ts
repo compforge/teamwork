@@ -25,7 +25,7 @@ export type FaultReason = 'disconnected' | 'stalled' | 'shutdown-failed'
 
 export type Observation =
   | {
-      type: 'playbook.activated'
+      type: 'playbook.opened'
       playbook: string
       specHash: string
       codexHomeId?: string
@@ -67,7 +67,13 @@ export type Observation =
       fault?: MemberStatus['fault']
     }
   | { type: 'member.created'; role: string; name?: string; definition: string; first?: boolean }
-  | ({ type: 'member.bound'; role: string; session?: string; codexHomeId?: string } & MemberBinding)
+  | ({
+      type: 'member.bound'
+      role: string
+      backend: string
+      session?: string
+      codexHomeId?: string
+    } & MemberBinding)
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason }
   | { type: 'member.probed'; role: string; kind: string; condition: MemberCondition }
@@ -113,7 +119,7 @@ export type Observation =
 
 export type PlaybookEvent = Observation & {
   time: string
-  activationId: string
+  bindingId: string
   id: string
 }
 
@@ -122,7 +128,7 @@ export type PlaybookEvent = Observation & {
  * @why Physical roots and file contents can expose private workspace data in the journal.
  * @link docs/observation.md#事件契约
  */
-export function activationEvent(playbook: Playbook, codexHomeId?: string): Observation {
+export function sessionOpened(playbook: Playbook, codexHomeId?: string): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]
   const definition = roles.map(({ id, description, instructions, skills, watch, config }) => ({
     id,
@@ -137,7 +143,7 @@ export function activationEvent(playbook: Playbook, codexHomeId?: string): Obser
     .update(JSON.stringify(playbook.config))
     .digest('hex')
   return {
-    type: 'playbook.activated',
+    type: 'playbook.opened',
     codexHomeId,
     playbook: playbook.name,
     specHash,

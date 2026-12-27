@@ -1,26 +1,25 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { MainClient, type BoardBinding } from '@compforge/teamwork'
+import type { Host, ClientInput, PlaybookSession } from '@compforge/teamwork'
 
-// DSH pushes directly into the root agent, so MainClient's yield behavior applies.
-export class DshMainClient extends MainClient {
+export class DshHost implements Host {
   constructor(
-    agent: Agent,
-    settling: WeakSet<Agent>,
-    board: (name: string) => BoardBinding | undefined,
-  ) {
-    super(async ({ playbook, input, heartbeat, signal }) => {
-      // DSH parks steering while an empty initial step settles.
-      if (settling.has(agent)) await agent.whenIdle()
-      signal.throwIfAborted()
-      const run = board(playbook)
-      if (!run || (heartbeat && !run.mainReminderDue)) return
-      agent.steer(
-        createUserMessage({
-          content: [{ type: 'text', text: 'Teamwork [' + playbook + '] ' + input }],
-          source: { kind: 'teamwork', activation: run.id, heartbeat },
-        }),
-      )
-    })
+    private readonly agent: Agent,
+    private readonly settling: WeakSet<Agent>,
+    private readonly session: (name: string) => PlaybookSession | undefined,
+  ) {}
+  async run({ playbook, input, heartbeat, signal, idleSignal }: ClientInput) {
+    // DSH parks steering while an empty initial step settles.
+    if (this.settling.has(this.agent)) await this.agent.whenIdle()
+    signal.throwIfAborted()
+    const run = this.session(playbook)
+    if (!run || idleSignal?.aborted || (heartbeat && !run.mainReminderDue)) return
+    this.agent.steer(
+      createUserMessage({
+        content: [{ type: 'text', text: 'Teamwork [' + playbook + '] ' + input }],
+        source: { kind: 'teamwork', bindingId: run.bindingId, heartbeat },
+      }),
+    )
   }
+  async close() {} // The user's conversation belongs to DSH.
 }

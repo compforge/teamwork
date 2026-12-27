@@ -47,7 +47,12 @@ export function indexPosts(db: DatabaseSync) {
 }
 
 export function operation(payload: unknown): BoardOperation {
-  const op: BoardOperation = JSON.parse(String(payload))
+  // Earlier installations stored this diagnostic key in immutable history.
+  const op: BoardOperation & { activationId?: string } = JSON.parse(String(payload))
+  if (op.activationId) {
+    op.bindingId ??= op.activationId
+    delete op.activationId
+  }
   if (op.action === 'publish') {
     const post = op.detail as Pick<Message, 'receivers'>
     Object.freeze(post.receivers)

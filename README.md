@@ -2,7 +2,7 @@
 
 # Teamwork
 
-Give a team of agents a goal in Codex or DeepSeek Harness (DSH). Keep talking to the agent in your current conversation. As the team's Leader, it clarifies the goal, delegates work, resolves disagreements and checks the result.
+Give a team of agents a goal in Codex, Claude Code or DeepSeek Harness (DSH). Keep talking to the agent in your current conversation. As the team's Leader, it clarifies the goal, delegates work, resolves disagreements and checks the result.
 
 A [Playbook](https://github.com/compforge/playbooks) describes each role's responsibilities and the changes it watches. You can choose a model for each role. Members work in separate sessions, so independent tasks can run in parallel. The team shares goals, progress and results on a Board. Teamwork routes posts by recipient and topic so the Leader and other members can step in when needed.
 
@@ -47,6 +47,12 @@ Install `@compforge/dsh-teamwork` in DSH `0.3.0-rc.4`. Members use DSH child age
 - Under **Plugins → Add plugin**, paste `https://github.com/compforge/teamwork.git#dist-dsh`.
 - For indexed updates, enable **Custom plugin indexes** under **Experimental plugins**. Under **Plugins → Discover → Add index source**, enter `https://compforge.github.io/teamwork/index.json` and choose a compatible version. Each version pins a Git commit.
 
+### Claude Code
+
+[Build from source](#build-from-source) and start Claude Code with `claude --plugin-dir /absolute/path/to/teamwork/dist/claude` in your project. Use `/teamwork:teamwork` to get started. The plugin requires Node.js and Claude Code with Mods support. Tested with Claude Code 2.1.358.
+
+Native members reuse their agent within the running host. After a restart, the Board persists and members start fresh conversations with links to shared context.
+
 ### Install a Playbook
 
 Choose a trusted project without an existing `patch-review` installation. From this repository, replace the path and copy the whole directory.
@@ -69,7 +75,7 @@ Start a new conversation in the target project and ask “Which Playbooks are av
 
 - **Delegation.** The Leader delegates when a role fits and capacity allows. Otherwise it explains the constraint and covers work within its permissions. Independent checks and human approvals still apply.
 - **Multiple teams.** One Main Session can lead several Playbooks. Each has its own Board. The Leader can inspect roles, members and goals across teams. Other members see only their own Board. Everyone on that Board can read direct messages.
-- **Waiting.** The Leader can continue independent work, then call `wait_updates` for progress across teams. Codex waits within the current turn and needs new input after it ends. DSH can wake the Leader directly. An idle team still needs its results checked.
+- **Waiting.** In Codex, the Leader can call `wait_updates` across teams during the current turn. After the turn ends, Codex needs new input. DSH and Claude Code wake the Leader automatically. The Leader still verifies the result when everyone is idle.
 - **Resolving disagreements.** If two members keep exchanging messages on one task, the Leader gets a [loop advisory](docs/board.md#loopcontroller) with the relevant post IDs. Delivery continues. If a decision is needed, the Leader sends one message on the same task directly to both members.
 - **Continuing work.** Resume the same conversation and ask the Leader to check the previous changes before continuing. Goals and messages survive a restart. New work triggers best-effort member session recovery. Queues are never replayed. Check files and external effects when execution is uncertain.
 
@@ -86,7 +92,7 @@ Several members can share a role's settings while keeping separate sessions. To 
 }
 ```
 
-Replace the old `"model": "id"` with `"models": ["id"]`. The override replaces the role's entire list. Each member starts with the first available model in order and prefers its last successful choice on reconnect. If none is available, the member reports the blocker to the Leader. Omit `models` to inherit the role's list or the harness default.
+Replace the old `"model": "id"` with `"models": ["id"]`. The override replaces the role's entire list. Native Claude Code members use the first configured model. Other members start with the first available model in order and prefers its last successful choice on reconnect. If none is available, the member reports the blocker to the Leader. Omit `models` to inherit the role's list or the harness default.
 
 A role can reference `codex`, `dsh`, `claude`, `gemini` or `opencode` by name without a `harnesses` list. Cross-harness work needs a locally installed ACP adapter. See [role configuration](docs/harness.md#角色配置) to add a second Codex home or migrate an existing command map to the new array format.
 
@@ -104,7 +110,7 @@ teamwork sessions
 teamwork view
 ```
 
-Choose a Main Session in the Inspector. Read shared messages in **Board**, follow handoffs in **Graph** and trace system reminders and delivery delays in **Timeline**. For DSH use `teamwork view --harness dsh`.
+Choose a Main Session in the Inspector. Read shared messages in **Board**, follow handoffs in **Graph** and trace system reminders and delivery delays in **Timeline**. For DSH or Claude Code use `teamwork view --harness dsh` or `teamwork view --harness claude`.
 
 The local Board stores shared content in full even with observation disabled. The optional Codex hook can record your own messages to the Leader. Review [local data and privacy](docs/observation.md#本地数据与隐私) before sharing.
 

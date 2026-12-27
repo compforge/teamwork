@@ -24,7 +24,7 @@ const usage = `Usage: teamwork <command>
   validate --name NAME  Check the effective Playbook from the current directory
   validate <directory>  Check one standalone Playbook directory
   sessions              List recorded Codex sessions
-  board [session] [--playbook <name>] [--harness codex|dsh] [--format markdown|json]
+  board [session] [--playbook <name>] [--harness codex|dsh|claude] [--format markdown|json]
                         List Boards, or show Current for one session and Playbook
     [--kind message|progress|question|answer] [--sender <id>] [--role <name>] [--search <text>]
                         Filter Current messages by kind, sender, role or content
@@ -32,11 +32,11 @@ const usage = `Usage: teamwork <command>
     --history [--zone members|goals|messages] [--action <name>]
               [--member <id>] [--search <text>]
                         Show Board operations in order
-  stats <session>       Print per-activation statistics as JSON
+  stats <session>       Print per-run statistics as JSON
   tail <session>        Follow recorded events as JSON lines
-  view [session] [--harness codex|dsh]
+  view [session] [--harness codex|dsh|claude]
                         Open the local, read-only Inspector in your browser
-  inspect [session] [--harness codex|dsh]
+  inspect [session] [--harness codex|dsh|claude]
                         Serve the same Inspector without opening a browser`
 
 /**
@@ -53,7 +53,8 @@ function openBrowser(url: string) {
 }
 
 function harnessName(value = 'codex') {
-  if (value !== 'codex' && value !== 'dsh') throw new Error('Expected codex or dsh')
+  if (value !== 'codex' && value !== 'dsh' && value !== 'claude')
+    throw new Error('Expected codex, dsh or claude')
   return value
 }
 

@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
-import { MainClient, Teamwork, loadPlaybook, summarize } from '../dist/index.js'
-import { ScriptedClients } from './clients.mjs'
+import { Teamwork, loadPlaybook, summarize } from '../dist/index.js'
+import { ScriptedClients, testMain } from './clients.mjs'
 
 async function definition(name = 'patch-review') {
   const book = await loadPlaybook({
@@ -29,7 +29,7 @@ function fixture(t, work = async () => 'done', probes) {
         return work(input)
       },
     })),
-    new MainClient(({ playbook, input, idleSignal }) => {
+    testMain(({ playbook, input, idleSignal }) => {
       if (idleSignal) idleSignals.set(playbook, idleSignal)
       notices.push([playbook, JSON.parse(input)])
     }),
@@ -70,7 +70,7 @@ test('a default controller observes time, goals, members and ordered posts witho
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const { team, host, events, notices } = fixture(t)
   const views = []
-  team.boards.register({
+  team.sessions.register({
     name: 'watch',
     create: () => ({
       reconcile(board, now) {
@@ -146,7 +146,7 @@ test('system senders cannot be impersonated or addressed as members', async (t) 
 test('controllers share a session timer but isolate state, errors, and pending callbacks by binding', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
   const { team, host, events, notices, inputs } = fixture(t)
-  team.boards.register({
+  team.sessions.register({
     name: 'broken',
     triggers: ['message.published'],
     create: () => ({
@@ -155,7 +155,7 @@ test('controllers share a session timer but isolate state, errors, and pending c
       },
     }),
   })
-  team.boards.register({
+  team.sessions.register({
     name: 'counter',
     triggers: ['tick', 'message.published'],
     create() {
@@ -276,7 +276,7 @@ test('silence is reported once until activity resumes and stale reminders expire
 
 test('a Board rule can address the responsible member without posting or counting a new delegation', async (t) => {
   const { team, host, events, inputs } = fixture(t)
-  team.boards.register({
+  team.sessions.register({
     name: 'follow-up',
     triggers: ['message.published'],
     create: () => ({

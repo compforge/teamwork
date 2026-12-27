@@ -1,9 +1,9 @@
 export {
-  resolveHarnesses,
+  resolveConfig,
   readHarnessConfig,
   codexHome,
-  type Harness,
-  type ResolvedHarness,
+  type HarnessConfig,
+  type ResolvedHarnessConfig,
 } from './harnesses.js'
 export type { Layer, PlaybookFile } from './loader/files.js'
 export {
@@ -32,7 +32,7 @@ export {
 } from './board/message.js'
 export type { BoardMember } from './board/index.js'
 export { PlaybookError } from './errors.js'
-export { BoardManager } from './runtime/board-manager.js'
+export { PlaybookSessionManager } from './runtime/playbook-session-manager.js'
 export type {
   BoardEffect,
   BoardController,
@@ -41,8 +41,9 @@ export type {
   Recommendation,
 } from './runtime/controllers/board/types.js'
 export { Teamwork, resolveAddress, resolvePost } from './runtime/teamwork.js'
+export type { Session, HostSession, SessionRef } from './runtime/session.js'
 export { MemberManager } from './runtime/manager.js'
-export { BoardBinding, type Host } from './runtime/index.js'
+export { PlaybookSession, type SessionOptions } from './runtime/playbook-session.js'
 export { delegationDisabled } from './runtime/manager.js'
 export type {
   Member,
@@ -57,9 +58,9 @@ export {
   ExecutionUnconfirmed,
   ClientRegistry,
   MainClient,
-  type WaitInput,
-  type WaitResult,
-  type Notice,
+  type Harness,
+  type HarnessInput,
+  type Host,
   type Probe,
   type ProbeResult,
   type MemberObserver,
@@ -87,7 +88,7 @@ export {
   type BoardPage,
   listBoards,
   type BoardInfo,
-  type BoardScope,
+  type HostSessionRef,
   type BoardSnapshot,
   type BoardOperation,
 } from './board/store.js'

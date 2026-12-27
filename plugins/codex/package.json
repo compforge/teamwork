@@ -1,6 +1,6 @@
 {
   "name": "@compforge/teamwork-codex",
-  "version": "0.27.2",
+  "version": "0.28.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
+    "@compforge/teamwork-shared": "workspace:*",
     "@compforge/teamwork-acp": "workspace:*",
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/server": "2.6.0",

@@ -86,7 +86,6 @@ function memberDetails(m, openProgress) {
   if (m.busySince) field('Since', boardTime(m.busySince))
   if (m.activity) field('Activity', [m.activity.kind, m.activity.name].filter(Boolean).join(' · '))
   if (m.harness) field('Harness', [m.harness, m.harnessType].filter(Boolean).join(' · '))
-  if (m.backend) field('Backend', m.backend)
   if (m.model) field('Model', m.model)
   for (const c of m.conditions) {
     const condition = el('div', '', [c.status, c.reason, c.message].filter(Boolean).join(' · '))
@@ -206,7 +205,7 @@ export function rememberMember() {
   }
 }
 
-// @spec A Board spans activations. Filtering or exporting messages leaves members and open goals intact.
+// @spec A Board spans runs. Filtering or exporting messages leaves members and open goals intact.
 // @link docs/observation.md#查看-board
 export function current({ board, path, read, controls, openTime, openProgress, conversation }) {
   const members = el('section', 'panel members', el('h2', '', 'Members · ' + board.members.length))

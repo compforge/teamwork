@@ -2,11 +2,11 @@ import { once } from 'node:events'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { dirname } from 'node:path'
-import type { BoardBinding } from '@compforge/teamwork'
+import type { PlaybookSession } from '@compforge/teamwork'
 import { hookPath, maxHookLength } from './hook-path.js'
 
 // One hook listener per Main Session, independent of the number of Boards.
-export async function observeLeader(thread: string, run: BoardBinding) {
+export async function observeLeader(thread: string, run: PlaybookSession) {
   if (process.env.TEAMWORK_OBSERVATION === 'off') return
   const path = hookPath(thread)
   if (Buffer.byteLength(path) > 103) throw new Error('Hook socket path too long')

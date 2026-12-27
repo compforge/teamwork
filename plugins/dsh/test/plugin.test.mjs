@@ -102,7 +102,7 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
   return { leader, errors, model, tools, ids, settle, cwd, ctx, restart }
 }
 
-test('DSH yields while a member runs and pushes its reply only once', { timeout: 10000 }, async (t) => {
+test('DSH wakes an idle leader once for a reply without a wait tool', { timeout: 10000 }, async (t) => {
   const { leader, ctx, model, settle } = await fixture(t, ({ sessionId, turn, call }) => {
     if (sessionId !== 'leader' && turn === 1)
       return call('post_message', { receivers: ['main'], content: 'Evidence from the developer' })
@@ -116,20 +116,22 @@ test('DSH yields while a member runs and pushes its reply only once', { timeout:
   const exec = { agent: leader, signal: new AbortController().signal }
   const invoke = async (name, args = {}) =>
     JSON.parse(await ctx.tools.get(name, leader).execute(args, exec))
-  assert.deepEqual(await invoke('wait_updates'), { status: 'idle' })
+  assert.ok(!ctx.tools.get('wait_updates', leader))
   await invoke('post_message', {
     playbook: 'patch-review',
     receivers: ['developer'],
     content: 'Inspect',
   })
   try {
-    assert.deepEqual(await invoke('wait_updates', { seconds: 0 }), { status: 'timeout' })
-    assert.deepEqual(await invoke('wait_updates'), { status: 'yield' })
+    assert.equal(leader.status, 'idle')
+    const state = await invoke('read_members', { includeInstructions: true })
+    assert.doesNotMatch(state.instructions, /wait_updates/)
+    assert.match(state.instructions, /end this turn/)
   } finally {
     gate.resolve()
   }
   await settle()
-  assert.deepEqual(await invoke('wait_updates'), { status: 'idle' })
+  assert.ok(!ctx.tools.get('wait_updates', leader))
   const messages = model.requests.filter((r) => r.sessionId === 'leader').at(-1).messages
   const replies = messages.filter(
     (m) => m.source?.kind === 'teamwork' && m.content[0].text.includes('Evidence from the developer'),
@@ -237,7 +239,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
   assert.deepEqual((await invoke(other, 'read_messages')).messages, [])
   assert.deepEqual((await invoke(leader, 'read_goals')).goals, [first.goal])
   const reopened = await invoke(leader, 'post_message', { content: 'Continuing review' })
-  assert.notEqual(reopened.activation, first.activation)
+  assert.ok(!('activation' in reopened))
   assert.equal((await invoke(leader, 'read_members')).members[0].progress.where, 'src/app.ts')
   await assert.rejects(
     stale.execute({ content: 'late' }, { agent: leader, signal: new AbortController().signal }),
@@ -267,7 +269,7 @@ test('DSH reopens the Board only for the same root session', async (t) => {
     saved.goals.map((g) => g.text),
     [goal.text],
   )
-  assert.equal(saved.activationId, reopened.activation)
+  assert.ok(saved.bindingId)
 })
 
 test('DSH does not spawn a child if none of the requested models are advertised', async (t) => {
@@ -341,7 +343,7 @@ test(
 )
 
 test(
-  'a missing wakeup provider rejects activation before changing the root session',
+  'a missing wakeup provider rejects opening before changing the root session',
   { timeout: 15000 },
   async (t) => {
     const { leader, model, settle, ids, tools } = await fixture(

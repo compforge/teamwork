@@ -4,12 +4,12 @@ export function playbooks(row) {
   return [...new Set([...row.boards, ...row.runs].map((x) => x.playbook).filter(Boolean))].sort()
 }
 
-// A Board already includes every activation. Never add its journal counts a second time.
+// A Board already includes every run. Never add its journal counts a second time.
 export function totals(row) {
   const boards = row.boards.filter((b) => !b.unavailable)
   const extra = row.runs.filter((r) => !boards.some((b) => b.playbook === r.playbook))
   const members = new Set(
-    extra.flatMap((r) => r.members.map((id) => [r.playbook ?? r.activationId, id].join('/'))),
+    extra.flatMap((r) => r.members.map((id) => [r.playbook ?? r.bindingId, id].join('/'))),
   )
   return {
     members: sum(boards, 'members') + members.size,
@@ -36,7 +36,7 @@ const operationTypes = {
 // @link docs/observation.md#阅读时间线
 function timelineEvents(events, board) {
   if (!board) return events
-  const key = (e) => JSON.stringify([e.activationId, e.time, e.type, e.role, e.postId, e.via])
+  const key = (e) => JSON.stringify([e.bindingId, e.time, e.type, e.role, e.postId, e.via])
   const recorded = Map.groupBy(events, key)
   const merged = new Map()
   const extra = []
@@ -45,7 +45,7 @@ function timelineEvents(events, board) {
     const type = operationTypes[op.action] ?? op.action
     const e = {
       id: board.playbook + '/operation/' + i,
-      activationId: op.activationId,
+      bindingId: op.bindingId,
       time: op.time,
       type,
       role: op.member,
@@ -69,7 +69,7 @@ function timelineEvents(events, board) {
 // IDs for durable messages belong to a Board. Journal-only references remain local to the run.
 function linkPosts(events, deliveries, saved) {
   const posts = new Map()
-  const key = (e, id) => (saved.has(id) ? id : e.activationId + '/' + id)
+  const key = (e, id) => (saved.has(id) ? id : e.bindingId + '/' + id)
   for (const e of events) {
     if (e.type === 'board.published') posts.set(key(e, e.postId), { ...e, readers: [], deliveries: [] })
     if (e.type === 'board.read')
@@ -91,7 +91,7 @@ function group(playbook, board, runs, recorded) {
   const deliveries = runs.flatMap((run) =>
     run.deliveries.map((b) => ({
       ...b,
-      activationId: run.activationId,
+      bindingId: run.bindingId,
       updated: run.updated,
       closed: run.closed,
     })),
@@ -117,7 +117,7 @@ function group(playbook, board, runs, recorded) {
   const main = roles.has('leader') && !roles.has('main') ? 'leader' : 'main'
   const latest = runs.at(-1)
   const active =
-    !latest?.closed && (!board || board.activationId === latest?.activationId) ? latest : undefined
+    !latest?.closed && (!board || board.bindingId === latest?.bindingId) ? latest : undefined
   // The definition may use a placeholder before the first named assignment.
   // Only actual members get a lane. Show subscriptions from the latest recorded definition.
   const participants = [...roles.values()].filter(
@@ -162,9 +162,9 @@ function delegation(groups) {
 
 // @spec Keep the Playbook boundary even when two roles, topics or members have the same name.
 export function project({ boards, runs, events }, filter = '') {
-  const names = new Map(runs.map((r) => [r.activationId, r.playbook]))
-  for (const b of boards) for (const op of b.history) names.set(op.activationId, b.playbook)
-  const name = (r) => names.get(r.activationId) ?? 'Unknown'
+  const names = new Map(runs.map((r) => [r.bindingId, r.playbook]))
+  for (const b of boards) for (const op of b.history) names.set(op.bindingId, b.playbook)
+  const name = (r) => names.get(r.bindingId) ?? 'Unknown'
   const grouped = Map.groupBy(events, name)
   const scopes = new Set([...boards.map((b) => b.playbook), ...grouped.keys()])
   const groups = [...scopes]

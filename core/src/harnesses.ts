@@ -2,19 +2,18 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { executionConfig, required, type Playbook } from './loader/index.js'
-import { delegationDisabled } from './runtime/manager.js'
+import { required } from './loader/index.js'
 
-export interface Harness {
+export interface HarnessConfig {
   name: string
   type: string
   command?: string[]
   env?: Record<string, string>
 }
-export type ResolvedHarness = Harness & {
+export type ResolvedHarnessConfig = HarnessConfig & {
   fingerprint: string
   codexHomeId?: string
-} & ({ backend: 'codex-app-server' | 'dsh' } | { backend: 'acp'; command: string[] })
+}
 
 function object(value: unknown, fields?: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected object')
@@ -22,12 +21,12 @@ function object(value: unknown, fields?: string[]): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function parseHarness(value: unknown): Harness {
+function parseHarness(value: unknown): HarnessConfig {
   const data = object(value, ['name', 'type', 'command', 'env'])
   const name = required(data.name, 'name')
   const type = required(data.type, 'type')
   if (name === 'native') throw new Error('native is reserved for the current host')
-  const harness: Harness = { name, type }
+  const harness: HarnessConfig = { name, type }
   if (data.command !== undefined) {
     if (!Array.isArray(data.command) || !data.command.length)
       throw new Error(name + ' requires a nonempty command array')
@@ -53,7 +52,7 @@ export async function readHarnessConfig(file = join(homedir(), '.teamwork', 'con
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-  const harnesses = new Map<string, Harness>()
+  const harnesses = new Map<string, HarnessConfig>()
   try {
     let parsed: unknown
     try {
@@ -90,57 +89,15 @@ export function codexHome(env?: Record<string, string>) {
   return { path, id: digest(path) }
 }
 
-/** @spec Only host configuration can supply launch arguments and environment.
- * @case id=native-name,desc=two names select the host type,expect=independent native clients
- * @link docs/harness.md#角色配置
- */
-export async function resolveHarnesses(
-  playbook: Playbook,
-  host: 'codex' | 'dsh',
-  options: {
-    file?: string
-    adapters?: ReadonlyMap<string, () => string[] | undefined>
-  } = {},
-) {
-  const { file, adapters } = options
-  const { harnesses, roles } = await readHarnessConfig(file)
-  const resolved = new Map<string, ResolvedHarness>()
-  for (const role of playbook.roles.values()) {
-    const key = playbook.name + '/' + role.id
-    if (Object.hasOwn(roles, key)) role.config = { ...role.config, ...executionConfig(roles[key]) }
-    if (delegationDisabled(playbook, role)) continue
-    const name = role.config.harness ?? 'native'
-    const configured = harnesses.get(name)
-    if (!configured && name !== 'native' && name !== host && !adapters?.has(name))
-      throw new Error(key + ' references unknown harness ' + name)
-    const harness: Harness = configured ?? { name, type: name === 'native' ? host : name }
-    const { type, env } = harness
-    const command = type === host ? undefined : (harness.command ?? adapters?.get(type)?.())
-    const home = type === 'codex' ? codexHome(env) : undefined
-    const fingerprint = digest(
-      JSON.stringify([
-        command,
-        Object.entries(env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
-        home?.id,
-      ]),
-    )
-    const target = { ...harness, fingerprint, codexHomeId: home?.id }
-    if (type !== host) {
-      if (!command)
-        throw new Error(
-          key +
-            ' requires an ACP command for harness ' +
-            name +
-            '. Install the ' +
-            type +
-            ' adapter or set command in ~/.teamwork/config.json',
-        )
-      resolved.set(role.id, { ...target, backend: 'acp', command })
-    } else {
-      if (host === 'dsh' && env && Object.keys(env).length)
-        throw new Error(key + ' cannot isolate env for native DSH harness ' + name)
-      resolved.set(role.id, { ...target, backend: host === 'codex' ? 'codex-app-server' : 'dsh' })
-    }
-  }
-  return resolved
+export function resolveConfig(harness: HarnessConfig): ResolvedHarnessConfig {
+  const { command, env, type } = harness
+  const home = type === 'codex' ? codexHome(env) : undefined
+  const fingerprint = digest(
+    JSON.stringify([
+      command,
+      Object.entries(env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+      home?.id,
+    ]),
+  )
+  return { ...harness, fingerprint, codexHomeId: home?.id }
 }

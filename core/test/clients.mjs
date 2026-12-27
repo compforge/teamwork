@@ -1,5 +1,5 @@
-import { ClientRegistry } from '../dist/index.js'
-import { memberClient } from '../../plugins/acp/dist/inbox.js'
+import { ClientRegistry, MainClient } from '../dist/index.js'
+import { memberClient } from '../../plugins/shared/dist/inbox.js'
 
 // Exercise a serial plugin with deterministic native responses.
 const plugin = (factory) => (member, observer) => {
@@ -20,4 +20,8 @@ export class ScriptedClients extends ClientRegistry {
   register(role, factory) {
     super.register(role, plugin(factory))
   }
+}
+
+export function testMain(run = async () => {}) {
+  return new MainClient({ run, async close() {} })
 }
