@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { historyMarkdown, messagesMarkdown, roleOf } from './board.js'
-import { inspect } from './inspect.js'
+import { inspect, sessionCatalog } from './inspect.js'
 import {
   discover,
   isMessageKind,
@@ -14,7 +14,6 @@ import {
   readBoard,
   resolveAddress,
   readEvents,
-  sessions,
   summarize,
 } from '@compforge/teamwork'
 
@@ -23,7 +22,8 @@ const usage = `Usage: teamwork <command>
   list                  List effective Playbooks and their layers in priority order
   validate --name NAME  Check the effective Playbook from the current directory
   validate <directory>  Check one standalone Playbook directory
-  sessions              List recorded Codex sessions
+  sessions [--harness codex|dsh|claude]
+                        List Playbook sessions across all hosts by last activity
   board [session] [--playbook <name>] [--harness codex|dsh|claude] [--format markdown|json]
                         List Boards, or show Current for one session and Playbook
     [--kind message|progress|question|answer] [--sender <id>] [--role <name>] [--search <text>]
@@ -35,7 +35,7 @@ const usage = `Usage: teamwork <command>
   stats <session>       Print per-run statistics as JSON
   tail <session>        Follow recorded events as JSON lines
   view [session] [--harness codex|dsh|claude]
-                        Open the local, read-only Inspector in your browser
+                        Open the read-only Inspector for all hosts or the selected harness
   inspect [session] [--harness codex|dsh|claude]
                         Serve the same Inspector without opening a browser`
 
@@ -52,9 +52,10 @@ function openBrowser(url: string) {
   })
 }
 
-function harnessName(value = 'codex') {
-  if (value !== 'codex' && value !== 'dsh' && value !== 'claude')
-    throw new Error('Expected codex, dsh or claude')
+const hosts = ['codex', 'dsh', 'claude']
+
+function harnessName(value: string) {
+  if (!hosts.includes(value)) throw new Error('Expected ' + hosts.join(', '))
   return value
 }
 
@@ -78,7 +79,7 @@ function board(args: string[]) {
   })
   const [session] = positionals
   if (positionals.length > 1) throw new Error('Use --playbook <name> to select a Board')
-  const harness = harnessName(values.harness)
+  const harness = harnessName(values.harness ?? 'codex')
   if (values.format !== 'markdown' && values.format !== 'json')
     throw new Error('Expected markdown or json')
   if (values.kind !== undefined && !isMessageKind(values.kind))
@@ -172,18 +173,29 @@ async function main(args: string[]) {
     }
     for (const error of errors) console.error(error)
     if (errors.length) process.exitCode = 1
-  } else if (command === 'view' || command === 'inspect') {
+  } else if (command === 'view' || command === 'inspect' || command === 'sessions') {
     const { values, positionals } = parseArgs({
       args: args.slice(1),
       allowPositionals: true,
       options: { harness: { type: 'string' } },
     })
+    const harnesses = values.harness === undefined ? hosts : [harnessName(values.harness)]
+    if (command === 'sessions') {
+      if (positionals.length) throw new Error('Expected no session ID')
+      const { list } = await sessionCatalog(harnesses)
+      for (const row of await list()) {
+        const names = new Set([...row.boards, ...row.runs].map((b) => b.playbook).filter(Boolean))
+        const title = row.name?.replace(/[\t\r\n]/g, ' ') ?? ''
+        console.log(
+          [row.updated, row.session, row.harness, [...names].sort().join(','), title].join('\t'),
+        )
+      }
+      return
+    }
     if (positionals.length > 1) throw new Error('Expected at most one session')
-    const url = await inspect(harnessName(values.harness), positionals[0])
+    const url = await inspect(harnesses, positionals[0])
     console.log(`Teamwork Inspector  ${url}\nPress Ctrl+C to stop.`)
     if (command === 'view') openBrowser(url)
-  } else if (command === 'sessions' && args.length === 1) {
-    for (const row of await sessions('codex')) console.log(row.updated + '\t' + row.session)
   } else if (command === 'board') {
     board(args.slice(1))
   } else if (command === 'stats' && path && args.length === 2) {

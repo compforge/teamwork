@@ -122,7 +122,9 @@ teamwork sessions
 teamwork view
 ```
 
-在 Inspector 选择主会话。用 **Board** 看共享消息，用 **Graph** 查看消息如何在成员间传递，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。DSH 使用 `teamwork view --harness dsh`，Claude Code 使用 `teamwork view --harness claude`。
+Inspector 默认汇总 Codex、Claude Code 和 DSH 的 Playbook 会话。点击会话查看其中的所有团队，点击 Playbook 名直接进入该团队。可以在页面上按 **Harness** 筛选，也可以用 `teamwork view --harness claude` 只加载 Claude Code 会话。
+
+用 **Board** 看共享消息，用 **Graph** 查看消息如何在成员间传递，用 **Timeline** 追踪系统提醒、排查等待和执行耗时。
 
 Board 在本机保存完整共享内容。关闭观测也会保留 Board。启用可选 Codex Hook 后，日志可能包含你发给 Leader 的原话。分享前请查阅[本地数据与隐私](docs/observation.md#本地数据与隐私)。
 

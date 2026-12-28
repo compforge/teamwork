@@ -1,4 +1,5 @@
 import { inspectorAssets } from './assets.js'
+import { claudeSessionNames } from './claude-names.js'
 import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -44,7 +45,9 @@ function boardQuery(params: URLSearchParams): BoardQuery {
 
 type BoardRow = ReturnType<typeof listBoards>[number] &
   Partial<ReturnType<typeof readBoardCounts>> & { unavailable?: boolean }
+type NameIndex = (ids: Set<string>) => Promise<Map<string, string> | undefined>
 type SessionRow = Awaited<ReturnType<typeof describe>> & {
+  harness: string
   session: string
   name?: string
   updated: string
@@ -56,8 +59,7 @@ type SessionRow = Awaited<ReturnType<typeof describe>> & {
 // @spec A Main Session is discoverable from either source. Cache counts, never message bodies.
 // @case id=board-only,desc=recording disabled,expect=one session even with several Boards
 // @link docs/observation.md#查看主会话
-function catalog(harness: string, homes: Map<string, string>) {
-  const indexes = Array.from(homes.values(), (home) => codexSessionNames(home))
+function catalog(harness: string, indexes: NameIndex[]) {
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
   const boards = new Map<string, BoardRow>()
   return async () => {
@@ -66,7 +68,7 @@ function catalog(harness: string, homes: Map<string, string>) {
     const ids = new Set(rows.map((r) => r.session))
     for (const key of cache.keys()) if (!ids.has(key)) cache.delete(key)
     for (const row of rows) {
-      const record: SessionRow = { ...row, recorded: true, runs: [], boards: [], skipped: 0 }
+      const record: SessionRow = { ...row, harness, recorded: true, runs: [], boards: [], skipped: 0 }
       index.set(row.session, record)
       try {
         if (cache.get(row.session)?.stamp !== row.updated)
@@ -91,6 +93,7 @@ function catalog(harness: string, homes: Map<string, string>) {
         }
       }
       const record: SessionRow = index.get(session) ?? {
+        harness,
         session,
         updated,
         recorded: false,
@@ -108,14 +111,30 @@ function catalog(harness: string, homes: Map<string, string>) {
       const names = await resolveNames(new Set(index.keys()))
       if (names) for (const row of index.values()) row.name ??= names.get(row.session)
     }
-    return [...index.values()].sort((a, b) => b.updated.localeCompare(a.updated))
+    return [...index.values()]
   }
 }
 
-export async function inspect(harness: string, session?: string) {
-  const homes = harness === 'codex' ? await codexHomes() : new Map<string, string>()
-  const list = catalog(harness, homes)
-  const context = harness === 'codex' ? codexContext(homes) : undefined
+// @spec Playbook sessions share their main session ID within a host. Keep each host's caches separate.
+// @case id=same-id,desc=Claude and Codex share a session ID,expect=distinct rows with names from their own host
+// @link docs/observation.md#查看主会话
+export async function sessionCatalog(harnesses: string[]) {
+  const homes = harnesses.includes('codex') ? await codexHomes() : new Map<string, string>()
+  const catalogs = harnesses.map((host) => {
+    if (host === 'codex') return catalog(host, Array.from(homes.values(), codexSessionNames))
+    if (host === 'claude') return catalog(host, [claudeSessionNames()])
+    return catalog(host, [])
+  })
+  const list = async () => {
+    const groups = await Promise.all(catalogs.map((list) => list()))
+    return groups.flat().sort((a, b) => b.updated.localeCompare(a.updated))
+  }
+  return { list, homes }
+}
+
+export async function inspect(harnesses: string[], session?: string) {
+  const { list, homes } = await sessionCatalog(harnesses)
+  const context = codexContext(homes)
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
@@ -141,29 +160,26 @@ export async function inspect(harness: string, session?: string) {
     try {
       res.setHeader('Content-Type', 'application/json')
       if (route === 'sessions') {
-        res.end(
-          JSON.stringify({
-            harness,
-            selected: session,
-            sessions: await list(),
-          }),
-        )
-      } else if (route.startsWith('boards/') || route.startsWith('activity/')) {
-        const parts = route.split('/')
-        if (parts.length !== 3) return deny()
-        const main = decodeURIComponent(parts[1]!)
-        const playbook = decodeURIComponent(parts[2]!)
+        res.end(JSON.stringify({ harnesses, selected: session, sessions: await list() }))
+        return
+      }
+      const [resource, harness, id, team, extra] = route.split('/')
+      if (!harness || !harnesses.includes(harness) || !id || extra !== undefined) return deny()
+      const main = decodeURIComponent(id)
+      if (resource === 'boards' || resource === 'activity') {
+        if (!team) return deny()
+        const playbook = decodeURIComponent(team)
         const result =
-          parts[0] === 'boards'
+          resource === 'boards'
             ? readBoardPage(harness, main, playbook, boardQuery(new URLSearchParams(query)))
             : readBoardActivity(harness, main, playbook)
         res.end(JSON.stringify(result))
-      } else if (context && route.startsWith('context/')) {
-        const main = route.slice('context/'.length)
+      } else if (team !== undefined) return deny()
+      else if (resource === 'context' && harness === 'codex') {
         const { events } = await readEvents(harness, main)
         res.end(JSON.stringify(await context(main, events)))
-      } else if (route.startsWith('events/')) {
-        const data = await readEvents(harness, route.slice(7))
+      } else if (resource === 'events') {
+        const data = await readEvents(harness, main)
         // Saved publications open on the Board. Keep journal-only messages readable here.
         const saved = new Set(new URLSearchParams(query).getAll('board'))
         const linked = new Set<string>()

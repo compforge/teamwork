@@ -4,21 +4,27 @@
 
 ## 查看主会话
 
-按 [README](../README.zh-CN.md#观察团队运行) 安装 CLI。默认查看 Codex，`view`、`inspect` 和 `board` 可加 `--harness dsh` 或 `--harness claude`。
+按 [README](../README.zh-CN.md#观察团队运行) 安装 CLI。`sessions`、`view` 和 `inspect` 默认汇总 Codex、Claude Code 和 DSH 的 Playbook 会话。加 `--harness` 可限定一个宿主。
 
 ```sh
+teamwork sessions
 teamwork view
-teamwork view --harness dsh
+teamwork view <session> --harness claude
 teamwork inspect
 ```
 
 `view` 打开浏览器，`inspect` 只打印网址。服务绑定本机 IPv4 回环地址和随机端口，校验 Host 与随机路径。请勿分享网址。按 Ctrl+C 停止。页面可见时默认每两秒刷新目录，使用 **Auto-refresh** 暂停。
 
-首页每行一个 Main Session，按最近更新时间排序。可以按名称、ID、Playbook 和时间筛选。首页的 Playbook 筛选决定哪些会话出现，计数仍覆盖整个会话。同一个人加入两个团队分别计数。同一团队有 Board 时优先使用 Board 计数。只有 Board 或只有日志也能查看，DSH 可以只保留 Board。
+Playbook 会话沿用主会话 ID。首页和 `teamwork sessions` 按宿主与会话 ID 分组，按最近活动时间倒序排列。命令行依次输出时间、会话 ID、宿主、Playbook 列表和会话名。宿主取自主会话，成员使用的 Harness 不影响归属。若不同宿主存在相同 ID，`teamwork view <session>` 会列出匹配项供选择。
+
+首页可按 Harness、名称、ID、Playbook 和时间筛选。点击 Playbook 名直接查看该团队，点击会话查看当前筛选范围内的团队。各行计数覆盖该会话的所有团队。同一个人加入两个团队分别计数。同一团队有 Board 时优先使用 Board 计数。只有 Board 或只有日志也能查看。
 
 在 **Overview** 选择 Playbook 缩小范围。展开 **Observation coverage** 查看运行期间实际加载的文件来自项目还是用户目录。**Participants** 的 **Model preferences** 来自角色配置，**Selected model** 来自 Client 绑定会话时上报的模型。无法确认时显示 `—`。模型记录不依赖用户输入 Hook。缺少关闭事件时，无法仅凭日志判断进程是否仍存活。
 
-Inspector 依次从当前 Codex Home 和本地配置中声明的 Codex Home 读取 `session_index.jsonl`，同一 ID 优先使用当前目录的名称。名称仅用于展示，改名不会改变排序。没有可读名称时显示 ID。
+会话名用于展示和搜索，改名不会改变排序。没有可读名称时，Inspector 显示 ID，命令行的名称列留空。
+
+- Codex 依次查找当前 Codex Home 和本地配置中声明的 Codex Home 下的 `session_index.jsonl`，优先使用当前目录的名称。
+- Claude Code 在 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）下的 `projects/<project>/<session>.jsonl` 中查找标题。手动命名的 `custom-title` 优先于自动生成的 `ai-title`。只读匹配 Teamwork 会话 ID 的文件，缓存标题和读取位置，不使用对话正文生成名称。
 
 ## 查看 Board
 
@@ -41,7 +47,7 @@ teamwork board <session> --playbook patch-review --history --zone goals --action
 teamwork board <session> --playbook patch-review --history --format json
 ```
 
-不指定会话时列出 Board。多队时用 `--playbook` 选择。默认按 Markdown 导出当前快照，`--history` 按追加顺序导出操作，`--member` 在历史中按本地地址或完整身份选择参与者。两种视图都支持 `--search`。导出前核对范围，分享前检查敏感内容。
+`teamwork board` 默认查询 Codex，用 `--harness` 选择其他宿主。不指定会话时列出 Board。多队时用 `--playbook` 选择。默认按 Markdown 导出当前快照，`--history` 按追加顺序导出操作，`--member` 在历史中按本地地址或完整身份选择参与者。两种视图都支持 `--search`。导出前核对范围，分享前检查敏感内容。
 
 ## 追踪协作关系
 
@@ -81,7 +87,6 @@ teamwork board <session> --playbook patch-review --history --format json
 **Overview** 按团队和角色汇总委派次数。普通成员的每个直接或订阅触发计一次，包含仍在队列中的输入。**Delivery sources** 按输入来源汇总，**Message delivery** 展示每条消息从入队到接收或失败的耗时。Main 的通知单独记录。忙碌时段内可以接收多条消息，无法据此逐条分摊工作时间。
 
 ```sh
-teamwork sessions
 teamwork stats <thread-id>
 teamwork tail <thread-id>
 ```
@@ -114,7 +119,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 
 ## 本地数据与隐私
 
-每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。Codex 和 DSH 各自在同一主会话下共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。Board 覆盖保存最新成员快照，事件日志按会话追加，目前没有按大小自动轮转。
+每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。同一宿主的同一主会话下，各团队共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。Board 覆盖保存最新成员快照，事件日志按会话追加，目前没有按大小自动轮转。
 
 在 Codex MCP 服务或 DSH 宿主进程的环境中设置 `TEAMWORK_OBSERVATION`。确认环境变量确实传给插件进程。
 
