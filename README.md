@@ -122,7 +122,9 @@ teamwork sessions
 teamwork view
 ```
 
-Choose a Main Session in the Inspector. Read shared messages in **Board**, follow handoffs in **Graph** and trace system reminders and delivery delays in **Timeline**. For DSH or Claude Code use `teamwork view --harness dsh` or `teamwork view --harness claude`.
+The Inspector lists Playbook sessions from Codex, Claude Code and DSH together. Select a session to see all its teams or click a Playbook to focus on one. Filter by **Harness** in the browser or start with `teamwork view --harness claude` to serve only Claude Code sessions.
+
+Read shared messages in **Board**, follow handoffs in **Graph** and trace system reminders and delivery delays in **Timeline**.
 
 The local Board stores shared content in full even with observation disabled. The optional Codex hook can record your own messages to the Leader. Review [local data and privacy](docs/observation.md#本地数据与隐私) before sharing.
 

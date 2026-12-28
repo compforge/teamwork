@@ -4,6 +4,7 @@ import { current, rememberMember } from './feed.js'
 import { overview, graph, timeline } from './views.js'
 
 const playbook = $('#playbook'),
+  harness = $('#harness'),
   scope = $('#scope'),
   query = $('#session'),
   search = $('#tools input'),
@@ -12,7 +13,6 @@ const playbook = $('#playbook'),
   live = $('#live'),
   content = $('#content')
 let catalog = [],
-  harness,
   selected,
   detail,
   conversation,
@@ -118,9 +118,9 @@ function go(tab, text = '', filters) {
   $('#download').disabled = true
   void refresh(true)
 }
-function enter(id) {
-  selected = id
-  filter = playbook.value
+function enter(row, team = playbook.value) {
+  selected = row
+  filter = team
   detail = undefined
   go('Overview')
 }
@@ -143,16 +143,18 @@ function listing() {
   const needle = query.value.trim().toLowerCase()
   const items = catalog.filter(
     (r) =>
+      (!harness.value || r.harness === harness.value) &&
       (!playbook.value || playbooks(r).includes(playbook.value)) &&
       (r.session.toLowerCase().includes(needle) || r.name?.toLowerCase().includes(needle)) &&
       ($('#range').value === '0' || Date.parse(r.updated) >= cutoff),
   )
   const rows = items.map((r) => {
     const { members, goals, messages } = totals(r)
-    const link = button(r.name ?? r.session, () => enter(r.session), 'link session-id')
+    const link = button(r.name ?? r.session, () => enter(r), 'link session-id')
     return [
       r.name ? el('div', 'session-label', link, small(r.session)) : link,
-      el('div', 'row', ...playbooks(r).map((p) => el('span', 'badge', p))),
+      el('span', 'role', r.harness),
+      el('div', 'row', ...playbooks(r).map((p) => button(p, () => enter(r, p), 'badge'))),
       members,
       goals,
       messages,
@@ -160,9 +162,12 @@ function listing() {
     ]
   })
   const box = panel(
-    'Main Sessions · ' + items.length,
+    'Sessions · ' + items.length,
     rows.length
-      ? table(['Main Session', 'Playbooks', 'Members', 'Open goals', 'Messages', 'Last activity'], rows)
+      ? table(
+          ['Session', 'Harness', 'Playbooks', 'Members', 'Open goals', 'Messages', 'Last activity'],
+          rows,
+        )
       : small(
           catalog.length
             ? 'No matching sessions.'
@@ -171,7 +176,7 @@ function listing() {
   )
   box.querySelectorAll('tbody tr').forEach((tr, i) => {
     tr.onclick = (e) => {
-      if (!e.target.closest('button')) enter(items[i].session)
+      if (!e.target.closest('button')) enter(items[i])
     }
   })
 }
@@ -237,18 +242,17 @@ function render() {
   if (!selected) {
     title.append(
       el('h1', '', 'Teamwork'),
-      el('span', 'badge', harness),
-      small('Select a Main Session to explore its work.'),
+      small('Select a session to see all teams or a Playbook to focus on one.'),
     )
     listing()
     return
   }
-  const name = catalog.find((r) => r.session === selected)?.name
-  const heading = el('h1', 'session-title', name ?? selected)
+  const { name, session } = selected
+  const heading = el('h1', 'session-title', name ?? session)
   title.append(
-    button('← Main Sessions', () => enter(undefined), 'back'),
-    name ? el('div', 'session-label', heading, small(selected)) : heading,
-    el('span', 'badge', harness),
+    button('← Sessions', () => enter(undefined), 'back'),
+    name ? el('div', 'session-label', heading, small(session)) : heading,
+    el('span', 'badge', selected.harness),
   )
   $('nav').replaceChildren(
     ...['Overview', 'Graph', 'Timeline', 'Board'].map((name) => {
@@ -283,18 +287,21 @@ function render() {
     detail.view = project(detail, filter)
     detail.filter = filter
   }
-  const ctx = { ...detail.view, controls, openTime, openBoard, harness }
+  const ctx = { ...detail.view, controls, openTime, openBoard, harness: selected.harness }
   if (page === 'Overview') overview(ctx)
   if (page === 'Graph') graph(ctx)
   if (page === 'Timeline') {
     $('#charts').hidden = !ctx.events.length
-    timeline({ ...ctx, main: selected, context: detail.context, linkedInterval, activity, usage })
+    timeline({ ...ctx, main: session, context: detail.context, linkedInterval, activity, usage })
   }
   for (const n of content.querySelectorAll('details')) if (expanded.has(n.dataset.id)) n.open = true
 }
 
+function sessionPath(row) {
+  return row.harness + '/' + encodeURIComponent(row.session)
+}
 async function load(row) {
-  const session = encodeURIComponent(row.session)
+  const session = sessionPath(row)
   const boards = row.boards.filter((b) => !b.unavailable)
   if (page === 'Board') {
     if (!playbooks(row).includes(filter)) filter = ''
@@ -333,19 +340,33 @@ async function refresh(navigate = false, filtering = false) {
   loading = true
   const id = ++revision
   try {
-    const data = filtering ? { sessions: catalog, harness } : await get('sessions')
+    const data = filtering ? { sessions: catalog } : await get('sessions')
     if (id !== revision) return
     catalog = data.sessions
-    harness = data.harness
-    if (!initialized && data.selected) selected = data.selected
-    initialized = true
-    const row = catalog.find((r) => r.session === selected)
-    const missing = selected && !row
-    if (missing) selected = undefined
+    let notice = ''
+    if (!initialized) {
+      const hosts = data.harnesses.map((host) => [host, host])
+      harness.disabled = hosts.length === 1
+      if (!harness.disabled) hosts.unshift(['', 'All harnesses'])
+      options(harness, hosts, hosts[0][0])
+      if (data.selected) {
+        const matches = catalog.filter((r) => r.session === data.selected)
+        if (matches.length === 1) selected = matches[0]
+        else if (matches.length) {
+          query.value = data.selected
+          notice = 'This session ID belongs to several harnesses. Select one below.'
+        } else notice = 'The requested session is unavailable.'
+      }
+      initialized = true
+    }
+    const row =
+      selected && catalog.find((r) => r.harness === selected.harness && r.session === selected.session)
+    if (selected && !row) notice = 'The requested session is unavailable.'
+    selected = row
     const version = JSON.stringify(row ?? catalog)
     const context =
-      page === 'Timeline' && harness === 'codex' && row?.recorded
-        ? await get('context/' + encodeURIComponent(row.session)).catch(() => ({}))
+      page === 'Timeline' && row?.harness === 'codex' && row.recorded
+        ? await get('context/' + sessionPath(row)).catch(() => ({}))
         : undefined
     if (id !== revision) return
     const usageStamp = JSON.stringify(context)
@@ -370,7 +391,7 @@ async function refresh(navigate = false, filtering = false) {
     const skipped = rows.reduce((n, r) => n + r.skipped, 0)
     const unavailable = rows.filter((r) => r.unavailable || r.boards.some((b) => b.unavailable)).length
     $('#notice').textContent = [
-      missing ? 'The requested Main Session is unavailable.' : '',
+      notice,
       skipped ? 'Skipped ' + skipped + ' malformed records.' : '',
       unavailable ? 'Some Boards or recordings could not be read.' : '',
     ]
@@ -391,7 +412,7 @@ async function refresh(navigate = false, filtering = false) {
       if (navigate) {
         for (const n of [$('#board'), content, $('#title'), $('nav'), $('#metrics')]) n.replaceChildren()
         $('#charts').hidden = $('#tools').hidden = true
-        $('#title').append(button('← Main Sessions', () => enter(undefined), 'back'))
+        $('#title').append(button('← Sessions', () => enter(undefined), 'back'))
       }
     }
   } finally {
@@ -405,7 +426,7 @@ scope.onchange = () => {
   filter = scope.value
   go(page)
 }
-query.oninput = playbook.onchange = $('#range').onchange = () => render()
+query.oninput = harness.onchange = playbook.onchange = $('#range').onchange = () => render()
 search.oninput =
   participant.onchange =
   $('#role').onchange =

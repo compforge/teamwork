@@ -234,7 +234,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.match(check.stdout, /thread/)
   const child = spawn(installed, ['inspect', 'thread'], {
     cwd,
-    env: { ...process.env, CODEX_HOME: cwd },
+    env: { ...process.env, CODEX_HOME: cwd, CLAUDE_CONFIG_DIR: join(cwd, 'custom-claude') },
   })
   t.after(() => child.kill())
   const [message] = await once(child.stdout, 'data')
@@ -242,13 +242,13 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   const get = (path) => fetch(new URL(path, url))
   assert.equal((await get('/sessions')).status, 404)
   assert.equal((await fetch(url, { method: 'POST' })).status, 404)
-  assert.equal((await get('events/..%2Fthread')).status, 404)
-  assert.equal((await get('context/absent')).status, 404)
-  assert.equal((await get('context/..%2Fthread')).status, 404)
+  assert.equal((await get('events/codex/..%2Fthread')).status, 404)
+  assert.equal((await get('context/codex/absent')).status, 404)
+  assert.equal((await get('context/codex/..%2Fthread')).status, 404)
   assert.equal((await get('')).headers.get('cache-control'), 'no-store')
   assert.match(await (await get('')).text(), /Teamwork Inspector/)
   assert.equal((await get('app.js')).status, 200)
-  const current = async () => (await get('events/thread')).json()
+  const current = async () => (await get('events/codex/thread')).json()
   assert.equal((await current()).runs[0].posts, 0)
   log.record({
     ...base,
@@ -363,7 +363,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.deepEqual(omitted.goals, [
     { id: goals.goalId, playbook: 'gallery', createdAt: goals.time, updatedAt: goals.time },
   ])
-  const recorded = async () => (await (await get('events/reading')).json()).runs[0]
+  const recorded = async () => (await (await get('events/codex/reading')).json()).runs[0]
   const open = [
     {
       id: goals.goalId,
@@ -405,7 +405,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   await parallel.flush()
   const [row] = (await catalog()).find((entry) => entry.session === 'parallel').runs
   assert.deepEqual(row.members, ['main', 'editor@api', 'editor@ui'])
-  const [parallelRun] = (await (await get('events/parallel')).json()).runs
+  const [parallelRun] = (await (await get('events/codex/parallel')).json()).runs
   assert.deepEqual(
     parallelRun.roster.slice(1),
     ['editor@api', 'editor@ui'].map((id) => ({
@@ -455,10 +455,61 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   })
   await reading.flush()
   assert.equal((await recorded()).roster[0].progress.content, 'Lighting checked')
-  const linked = await (await get('events/reading?board=gallery')).json()
+  const linked = await (await get('events/codex/reading?board=gallery')).json()
   assert.doesNotMatch(JSON.stringify(linked), /Summer|Lighting checked/)
   assert.equal(linked.runs[0].posts, 2)
   assert.ok(!JSON.stringify(await catalog()).includes('Lighting checked'))
+
+  const claude = journal('claude', 'thread', 'full')
+  await writeFile(index, named('thread', 'Gallery'))
+  claude.record({ ...launch, playbook: 'studio' })
+  await claude.flush()
+  const copies = (await catalog()).filter((r) => r.session === 'thread')
+  assert.equal(copies.length, 2)
+  const other = copies.find((r) => r.harness === 'claude')
+  assert.equal(other.name, undefined)
+  assert.deepEqual(playbooks(other), ['studio'])
+  assert.equal((await (await get('events/claude/thread')).json()).runs[0].playbook, 'studio')
+  assert.equal((await get('context/claude/thread')).status, 404)
+  assert.equal((await get('events/unknown/thread')).status, 404)
+  const listed = run('sessions', '--harness', 'claude')
+  assert.equal(listed.status, 0, listed.stderr)
+  assert.match(listed.stdout.trim(), /^[^\n]+\tthread\tclaude\tstudio$/)
+  assert.equal(run('sessions', '--harness', 'unknown').status, 1)
+
+  const claudeProject = join(cwd, 'custom-claude', 'projects', 'studio')
+  await mkdir(claudeProject, { recursive: true })
+  const file = join(claudeProject, 'thread.jsonl')
+  const auto = (aiTitle) => JSON.stringify({ type: 'ai-title', sessionId: 'thread', aiTitle }) + '\n'
+  const rename = JSON.stringify({
+    type: 'custom-title',
+    sessionId: 'thread',
+    customTitle: '  展览布置  ',
+  })
+  const title = async () => {
+    const rows = await catalog()
+    assert.equal(rows.find((r) => r.harness === 'codex' && r.session === 'thread').name, 'Gallery')
+    const row = rows.find((r) => r.harness === 'claude')
+    assert.equal(row.updated, other.updated)
+    assert.doesNotMatch(JSON.stringify(row), /private text|wrong title/)
+    return row.name
+  }
+  await writeFile(
+    file,
+    auto('Draft') +
+      auto('Gallery design') +
+      '{"type":"user","message":"private text"}\n{"aiTitle":bad}\n' +
+      '{"type":"custom-title","sessionId":"another","customTitle":"wrong title"}\n',
+  )
+  assert.equal(await title(), 'Gallery design')
+  await appendFile(file, rename)
+  assert.equal(await title(), 'Gallery design')
+  await appendFile(file, '\n' + auto('Updated draft'))
+  assert.equal(await title(), '展览布置')
+  await writeFile(file, auto('Replaced'))
+  assert.equal(await title(), 'Replaced')
+  await rm(file)
+  assert.equal(await title(), undefined)
 })
 
 test(
@@ -578,29 +629,62 @@ test(
       join(cwd, '.codex', 'session_index.jsonl'),
       JSON.stringify({ id: 'thread', thread_name: 'Exhibits' }),
     )
+    const claudeProject = join(cwd, '.claude', 'projects', 'exhibits')
+    await mkdir(claudeProject, { recursive: true })
+    await writeFile(
+      join(claudeProject, 'thread.jsonl'),
+      JSON.stringify({
+        type: 'custom-title',
+        sessionId: 'thread',
+        customTitle: 'Museum\tplan',
+      }) + '\n',
+    )
     const child = spawn(cli, ['inspect', 'thread'], {
       cwd,
-      env: { ...process.env, HOME: cwd, CODEX_HOME: '' },
+      env: { ...process.env, HOME: cwd, CODEX_HOME: '', CLAUDE_CONFIG_DIR: '' },
     })
     t.after(() => child.kill())
     const [out] = await once(child.stdout, 'data')
     const url = String(out).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
     const get = (path) => fetch(new URL(path, url))
     const catalog = await (await get('sessions')).json()
-    assert.equal(catalog.sessions.length, 1)
-    const [row] = catalog.sessions
+    assert.deepEqual(catalog.sessions.map((r) => r.harness).sort(), ['claude', 'codex', 'dsh'])
+    const updated = catalog.sessions.map((r) => r.updated)
+    assert.deepEqual(updated, [...updated].sort().reverse())
+    const row = catalog.sessions.find((r) => r.harness === 'codex')
+    for (const [harness, goal] of [
+      ['dsh', 'Other harness'],
+      ['claude', 'Claude team'],
+    ]) {
+      const other = catalog.sessions.find((r) => r.harness === harness)
+      assert.equal(other.name, harness === 'claude' ? 'Museum\tplan' : undefined)
+      assert.deepEqual(playbooks(other), ['patch-review'])
+      const board = await (await get('boards/' + harness + '/thread/patch-review')).json()
+      assert.equal(board.goals[0].text, goal)
+      const activity = await (await get('activity/' + harness + '/thread/patch-review')).json()
+      assert.equal(activity.harness, harness)
+    }
+    const listed = spawnSync(cli, ['sessions'], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, CLAUDE_CONFIG_DIR: '' },
+    })
+    assert.equal(listed.status, 0, listed.stderr)
+    assert.match(listed.stdout, /thread\tclaude\tpatch-review\tMuseum plan/)
+    assert.match(listed.stdout, /thread\tcodex\tgallery,patch-review/)
+    assert.match(listed.stdout, /thread\tdsh\tpatch-review/)
     assert.equal(row.session, 'thread')
     assert.equal(row.recorded, false)
     assert.equal(row.name, 'Exhibits')
     assert.deepEqual(playbooks(row), ['gallery', 'patch-review'])
     assert.deepEqual(totals(row), { members: 2, goals: 2, messages: 2 })
     assert.doesNotMatch(JSON.stringify(catalog), /Check lighting|Second Board/)
-    const board = await (await get('boards/thread/patch-review')).json()
+    const board = await (await get('boards/codex/thread/patch-review')).json()
     assert.deepEqual(board.messages, current.messages)
     assert.deepEqual(board.goals, current.goals)
     assert.deepEqual(board.members, current.members)
     assert.equal(board.history, undefined)
-    const activity = await (await get('activity/thread/patch-review')).json()
+    const activity = await (await get('activity/codex/thread/patch-review')).json()
     assert.equal(activity.history.length, history.length)
     assert.doesNotMatch(JSON.stringify(activity), /Summer|Lighting checked|Gallery A/)
     assert.deepEqual(activity.members[0].progress, {
@@ -613,7 +697,7 @@ test(
 
     const live = new PlaybookSession(playbook, 'Labels', host, scope)
     const reports = Array.from({ length: 42 }, (_, i) => live.board.report('main', 'Label ' + i))
-    const path = 'boards/thread/patch-review'
+    const path = 'boards/codex/thread/patch-review'
     const page = async (params = {}) => (await get(path + '?' + new URLSearchParams(params))).json()
     const latest = await page()
     assert.equal(latest.total, 44)
@@ -621,7 +705,11 @@ test(
     assert.equal(latest.before, reports[22].id)
     assert.equal(latest.after, undefined)
     assert.doesNotMatch(JSON.stringify(latest), /Summer|Lighting checked/)
-    assert.equal(totals((await (await get('sessions')).json()).sessions[0]).messages, 44)
+    assert.equal(
+      totals((await (await get('sessions')).json()).sessions.find((r) => r.harness === 'codex'))
+        .messages,
+      44,
+    )
     const query = { sender: 'main', role: 'leader', kind: 'progress', query: 'LABEL' }
     const older = await page({ ...query, before: latest.before })
     assert.equal(older.matched, 42)
@@ -641,8 +729,19 @@ test(
     assert.equal((await get(path + '?limit=51')).status, 404)
     assert.equal((await get(path + '?before=' + latest.before + '&after=' + older.after)).status, 404)
     live.close()
-    assert.equal((await get('boards/thread/..%2Fgallery')).status, 404)
-    assert.equal((await get('boards/thread/absent')).status, 404)
+    assert.equal((await get('boards/codex/thread/..%2Fgallery')).status, 404)
+    assert.equal((await get('boards/codex/thread/absent')).status, 404)
+
+    const scoped = spawn(cli, ['inspect', '--harness', 'claude'], { cwd })
+    t.after(() => scoped.kill())
+    const [line] = await once(scoped.stdout, 'data')
+    const base = String(line).match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)[0]
+    const only = await (await fetch(base + 'sessions')).json()
+    assert.deepEqual(
+      only.sessions.map((r) => r.harness),
+      ['claude'],
+    )
+    assert.equal((await fetch(base + 'boards/codex/thread/patch-review')).status, 404)
   },
 )
 
