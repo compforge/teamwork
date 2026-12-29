@@ -41,7 +41,13 @@ export type {
   Recommendation,
 } from './runtime/controllers/board/types.js'
 export { Teamwork, resolveAddress, resolvePost } from './runtime/teamwork.js'
-export type { Session, HostSession, SessionRef } from './runtime/session.js'
+export type {
+  Session,
+  HostSession,
+  SessionRef,
+  GetSessionOptions,
+  ContextSample,
+} from './runtime/session.js'
 export { MemberManager } from './runtime/manager.js'
 export { PlaybookSession, type SessionOptions } from './runtime/playbook-session.js'
 export { delegationDisabled } from './runtime/manager.js'
@@ -66,9 +72,12 @@ export {
   type MemberObserver,
   type ClientFactory,
   type ClientInput,
+  type Runner,
+  type Reader,
   type Client,
 } from './runtime/client.js'
 export { guidance, roleInstructions, type Seat } from './runtime/guidance.js'
+export { observedSessions } from './observation/events.js'
 export type {
   Observation,
   FaultReason,

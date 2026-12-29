@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadPlaybook, codexHome, roleConfig } from '@compforge/teamwork'
-import { resolveHarnesses } from '../dist/index.js'
+import { createTeamwork, memberClient, resolveHarnesses } from '../dist/index.js'
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'named-harnesses-'))
@@ -29,7 +29,7 @@ test('names resolve locally and host defaults remain independent of same-name ov
   const named = { name, type: 'codex', env: { CODEX_HOME: '/example/second' }, command: ['codex-acp'] }
   const harnesses = [named]
   const defaults = await resolveHarnesses(pb, 'codex', { file, nativeEnv: true })
-  assert.equal(defaults.get('developer').codexHomeId, codexHome().id)
+  assert.equal(defaults.get('developer').homeId, codexHome().id)
   pb.roles.get('developer').config = { harness: name, models: ['keep'] }
   pb.roles.get('reviewer').config = { harness: 'native' }
   const fallback = await resolve({})
@@ -41,7 +41,7 @@ test('names resolve locally and host defaults remain independent of same-name ov
   assert.equal(selected.env.CODEX_HOME, '/example/second')
   assert.notEqual(selected.fingerprint, native.get('reviewer').fingerprint)
   assert.equal(native.get('reviewer').env, undefined)
-  assert.equal(native.get('reviewer').codexHomeId, codexHome().id)
+  assert.equal(native.get('reviewer').homeId, codexHome().id)
   assert.equal(process.env.CODEX_HOME, current)
   const acp = await resolve({ harnesses }, 'dsh')
   assert.equal(acp.get('developer').native, false)
@@ -127,4 +127,34 @@ test('built-ins use the matching type, named variants inherit the adapter and ex
   const explicit = await resolveHarnesses(pb, 'dsh', options)
   assert.deepEqual(explicit.get('developer').command, ['explicit'])
   assert.equal(explicit.get('reviewer').native, true)
+})
+
+test('Main and member clients read the same session without delivering a turn', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'client-reader-'))
+  const previous = process.env.CODEX_HOME
+  process.env.CODEX_HOME = root
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previous
+    await rm(root, { recursive: true, force: true })
+  })
+  const id = 'offline'
+  await writeFile(
+    join(root, 'session_index.jsonl'),
+    JSON.stringify({ id, thread_name: 'Gallery' }) + '\n',
+  )
+  const harness = { run: async () => assert.fail('unexpected delivery'), async close() {} }
+  const team = createTeamwork(harness, { harness: 'claude', session: 'parent' })
+  const member = memberClient({}, harness, team.main.reader)
+  t.after(async () => {
+    await member.close()
+    await team.close()
+  })
+  const identity = { id, harness: 'review' }
+  const ref = { ...identity, backend: 'acp', harnessType: 'codex', homeId: codexHome().id }
+  for (const client of [team.main, member]) {
+    assert.deepEqual(await client.getSession(ref), { ...identity, title: 'Gallery' })
+    assert.deepEqual(await client.getSession(ref, { include: {} }), identity)
+    await assert.rejects(client.getSession(ref, { signal: AbortSignal.abort() }), { name: 'AbortError' })
+  }
 })

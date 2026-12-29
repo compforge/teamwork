@@ -120,7 +120,11 @@ test('Main drops only expired idle notices before blocking and after a wakeup', 
   const main = new CodexHost(() => false)
   const signal = new AbortController().signal
   const busy = () => true
-  const client = new MainClient(main)
+  const client = new MainClient(main, {
+    async getSession() {
+      assert.fail('unexpected read')
+    },
+  })
   const send = (playbook, input, idleSignal) =>
     client.run({ playbook, input, idleSignal, signal, heartbeat: false, deliveryId: input })
   const old = new AbortController()

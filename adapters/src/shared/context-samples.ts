@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises'
 
-export type Sample = { time: number; used: number; window?: number }
+import type { ContextSample as Sample } from '@compforge/teamwork'
 type SampleState = { window?: number }
 type ParseSample = (line: Buffer, state: SampleState) => Sample | undefined
 type Decode = (stream: AsyncIterable<Buffer>) => AsyncIterable<{ data: Buffer; size: number }>
@@ -73,23 +73,21 @@ export function usageReader(
   const files = new Map<string, string>()
   const cache = new Map<string, Snapshot>()
   let retry = 0
-  return async (starts: Map<string, number>) => {
-    // The caller supplies journal-attested IDs. Locate their transcripts in local configuration.
-    if ([...starts.keys()].some((id) => !files.has(id) || (!files.get(id) && Date.now() >= retry))) {
+  return async (ids: Set<string>) => {
+    if ([...ids].some((id) => !files.has(id) || (!files.get(id) && Date.now() >= retry))) {
       retry = Date.now() + 15000
-      const missing = new Set([...starts.keys()].filter((id) => !files.get(id)))
+      const missing = new Set([...ids].filter((id) => !files.get(id)))
       for (const id of missing) files.set(id, '')
       for await (const [id, file] of locate(missing)) files.set(id, file)
     }
     const result = new Map<string, Sample[]>()
-    for (const [id, start] of starts) {
+    for (const id of ids) {
       const file = files.get(id)
       if (!file) continue
       try {
         const snapshot = await readUsage(file, sample, cache.get(id), decode)
         cache.set(id, snapshot)
-        const points = snapshot.samples.filter((p) => p.time >= start)
-        if (points.length) result.set(id, points)
+        result.set(id, snapshot.samples)
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         if (code !== 'ENOENT')
@@ -99,6 +97,6 @@ export function usageReader(
         cache.delete(id)
       }
     }
-    return Object.fromEntries(result)
+    return result
   }
 }

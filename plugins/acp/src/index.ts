@@ -16,7 +16,7 @@ import {
   type Seat,
   type Harness,
   type HarnessInput,
-  type ClientRegistry,
+  type Teamwork,
 } from '@compforge/teamwork'
 import { serveMember } from './mcp.js'
 
@@ -32,7 +32,7 @@ type Dispatch = (
 
 /** Resolve external roles when the Board opens. The host retains its own execution and cancellation boundary. */
 export function registerAcpClients(
-  clients: ClientRegistry,
+  team: Teamwork,
   harnesses: ReadonlyMap<string, PluginHarnessConfig>,
   run: PlaybookSession,
   onError: (error: unknown) => void,
@@ -40,7 +40,7 @@ export function registerAcpClients(
 ) {
   for (const [roleId, harness] of harnesses) {
     if (harness.native) continue
-    clients.register(
+    team.clients.register(
       run.playbook.roles.get(roleId)!.identity,
       ({ metadata: { id }, spec: { role } }, observer, signal) => {
         const skills = role.skills.length
@@ -48,7 +48,11 @@ export function registerAcpClients(
             role.skills.join(', ') +
             '. Report unavailable skills to the Leader.'
           : ''
-        return memberClient(observer, acpClient({ run, id, signal }, harness, skills, onError, dispatch))
+        return memberClient(
+          observer,
+          acpClient({ run, id, signal }, harness, skills, onError, dispatch),
+          team.main.reader,
+        )
       },
     )
   }

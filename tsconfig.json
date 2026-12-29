@@ -5,6 +5,9 @@
       "path": "core"
     },
     {
+      "path": "adapters"
+    },
+    {
       "path": "cli"
     },
     {

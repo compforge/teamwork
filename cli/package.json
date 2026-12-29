@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@compforge/teamwork": "workspace:*",
+    "@compforge/teamwork-adapters": "workspace:*",
     "marked": "^17.0.6"
   },
   "scripts": {

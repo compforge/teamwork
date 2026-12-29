@@ -1,5 +1,6 @@
 import {
   ExecutionUnconfirmed,
+  type Reader,
   type Client,
   type ClientInput,
   type MemberObserver,
@@ -10,7 +11,7 @@ import {
  * @case id=late-steer,desc=turn finishes during steering,expect=settle the offer before reusing the session
  * @link docs/harness.md#client-契约
  */
-export function memberClient(observer: MemberObserver, harness: Harness): Client {
+export function memberClient(observer: MemberObserver, harness: Harness, reader: Reader): Client {
   type Entry = { input: ClientInput; steer: boolean }
   const inbox: Entry[] = []
   let closed = false
@@ -102,6 +103,7 @@ export function memberClient(observer: MemberObserver, harness: Harness): Client
     }
   }
   return {
+    getSession: (ref, opts) => reader.getSession(ref, opts),
     probes: harness.probes,
     run: (input) => admit(input, false),
     steer: (input) => admit(input, true),

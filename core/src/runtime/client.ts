@@ -1,3 +1,4 @@
+import type { GetSessionOptions, Session, SessionRef } from './session.js'
 import type { FaultReason } from '../observation/events.js'
 import type { Member, MemberActivity } from './member.js'
 
@@ -61,11 +62,22 @@ export type Host = Harness<ClientInput, void>
 /** @spec Admission transfers responsibility for one input. Plugins report busy until their own inbox drains.
  * @link docs/harness.md#client-契约
  */
-export interface Client {
-  readonly probes?: readonly Probe[]
+export interface Runner {
   run(input: ClientInput): Promise<void>
   steer(input: ClientInput): Promise<void>
   close(): Promise<void>
+}
+
+/**
+ * @spec Read a session without admitting work, resuming a member or starting a host.
+ * @link docs/harness.md#reader
+ */
+export interface Reader {
+  getSession(ref: SessionRef, opts?: GetSessionOptions): Promise<Session>
+}
+
+export interface Client extends Runner, Reader {
+  readonly probes?: readonly Probe[]
 }
 
 /** @spec Serialize admission to the existing Main Session across all its Boards.
@@ -74,7 +86,15 @@ export interface Client {
  */
 export class MainClient implements Client {
   private tail = Promise.resolve()
-  constructor(readonly host: Host) {}
+  constructor(
+    readonly host: Host,
+    readonly reader: Reader,
+  ) {}
+
+  getSession(ref: SessionRef, opts?: GetSessionOptions) {
+    return this.reader.getSession(ref, opts)
+  }
+
   async run(turn: ClientInput): Promise<void> {
     const delivery = this.tail.then(() => {
       turn.signal.throwIfAborted()

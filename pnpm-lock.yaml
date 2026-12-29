@@ -24,11 +24,20 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
 
+  adapters:
+    dependencies:
+      '@compforge/teamwork':
+        specifier: workspace:*
+        version: link:../core
+
   cli:
     dependencies:
       '@compforge/teamwork':
         specifier: workspace:*
         version: link:../core
+      '@compforge/teamwork-adapters':
+        specifier: workspace:*
+        version: link:../adapters
       marked:
         specifier: ^17.0.6
         version: 17.0.6
@@ -187,6 +196,9 @@ importers:
       '@compforge/teamwork':
         specifier: workspace:*
         version: link:../../core
+      '@compforge/teamwork-adapters':
+        specifier: workspace:*
+        version: link:../../adapters
       zod:
         specifier: ^4.6.7
         version: 4.6.7

@@ -1,3 +1,4 @@
+import type { SessionRef } from '../runtime/session.js'
 import type { MemberActivity, MemberStatus, MemberBinding, MemberCondition } from '../runtime/member.js'
 import type { Message } from '../board/message.js'
 import { createHash } from 'node:crypto'
@@ -28,7 +29,7 @@ export type Observation =
       type: 'playbook.opened'
       playbook: string
       specHash: string
-      codexHomeId?: string
+      homeId?: string
       files?: Playbook['files']
       roles: Participant[]
       maxMembers?: number
@@ -72,7 +73,7 @@ export type Observation =
       role: string
       backend: string
       session?: string
-      codexHomeId?: string
+      homeId?: string
     } & MemberBinding)
   | { type: 'member.released'; role: string; session: string }
   | { type: 'member.faulted'; role: string; faultId: string; reason: FaultReason }
@@ -124,11 +125,43 @@ export type PlaybookEvent = Observation & {
 }
 
 /**
+ * @spec Use the first binding of each distinct member session. A session ID is local to its source.
+ * @case id=shared-id,desc=two harnesses reuse one ID,expect=each binding retains its own samples
+ * @link docs/observation.md#上下文使用
+ */
+export function observedSessions(harness: string, main: string, events: readonly PlaybookEvent[]) {
+  const sessions: { ref: SessionRef; since: number; eventId?: string }[] = []
+  if (!events.length) return sessions
+  const first = events.find((e) => e.type === 'playbook.opened')
+  sessions.push({
+    ref: { id: main, harness, harnessType: harness, backend: 'host', homeId: first?.homeId },
+    since: Date.parse(events[0]!.time),
+  })
+  const seen = new Set<string>()
+  for (const e of events) {
+    if (e.type !== 'member.bound' || !e.session) continue
+    const ref: SessionRef = {
+      id: e.session,
+      harness: e.harness,
+      harnessType: e.harnessType,
+      backend: e.backend,
+      parentSessionId: main,
+      homeId: e.homeId,
+    }
+    const key = JSON.stringify(ref)
+    if (seen.has(key)) continue
+    seen.add(key)
+    sessions.push({ ref, since: Date.parse(e.time), eventId: e.id })
+  }
+  return sessions
+}
+
+/**
  * @spec Record only the logical path and winning layer of each effective file.
  * @why Physical roots and file contents can expose private workspace data in the journal.
  * @link docs/observation.md#事件契约
  */
-export function sessionOpened(playbook: Playbook, codexHomeId?: string): Observation {
+export function sessionOpened(playbook: Playbook, homeId?: string): Observation {
   const roles = [playbook.leader, ...playbook.roles.values()]
   const definition = roles.map(({ id, description, instructions, skills, watch, config }) => ({
     id,
@@ -144,7 +177,7 @@ export function sessionOpened(playbook: Playbook, codexHomeId?: string): Observa
     .digest('hex')
   return {
     type: 'playbook.opened',
-    codexHomeId,
+    homeId,
     playbook: playbook.name,
     specHash,
     files: playbook.files.map(({ path, source, layer }) => ({ path, source, layer })),

@@ -18,7 +18,7 @@ import type { ResolvedHarnessConfig } from '../harnesses.js'
 export interface SessionOptions {
   hostSession?: HostSession
   harnesses?: ReadonlyMap<string, ResolvedHarnessConfig>
-  codexHomeId?: string
+  homeId?: string
   clients: ClientRegistry
   cwd?: string
   nativeModel?: string
@@ -171,7 +171,7 @@ export class PlaybookSession {
     )
     try {
       const saved = this.store.restore()
-      if (options.observe) this.record(sessionOpened(playbook, options.codexHomeId), joinedAt)
+      if (options.observe) this.record(sessionOpened(playbook, options.homeId), joinedAt)
       if (saved) this.resume(saved, joinedAt)
       if (goal !== undefined && !saved?.goals.some((g) => g.text === goal)) {
         if (saved && saved.goals.length >= this.board.maxGoals) {
@@ -268,6 +268,8 @@ export class PlaybookSession {
       backend,
       harness: resolved?.name ?? (harness && harness !== 'native' ? harness : backend),
       harnessType: resolved?.type ?? backend,
+      parentSessionId: this.hostSession?.id,
+      homeId: resolved?.homeId,
       fingerprint: resolved?.fingerprint,
       models:
         models ??
@@ -332,7 +334,7 @@ export class PlaybookSession {
         ...binding,
         backend,
         session,
-        codexHomeId: this.options.harnesses?.get(m.role.id)?.codexHomeId,
+        homeId: target.homeId,
       },
       time,
     )

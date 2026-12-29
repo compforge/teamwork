@@ -1,6 +1,11 @@
-import { resolveHarnesses, memberClient, ModelPreferences } from '@compforge/teamwork-shared'
+import {
+  createTeamwork,
+  resolveHarnesses,
+  memberClient,
+  ModelPreferences,
+} from '@compforge/teamwork-shared'
 import { registerAcpClients, installedAdapters } from '@compforge/teamwork-acp'
-import type { HarnessInput } from '@compforge/teamwork'
+import type { Harness, HarnessInput } from '@compforge/teamwork'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -9,10 +14,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentError, type SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import {
   journal,
-  Teamwork,
-  MainClient,
+  type Teamwork,
   type ClientFactory,
-  ClientRegistry,
   type Member,
   type Playbook,
   type Seat,
@@ -52,9 +55,8 @@ export function nativeSessions(ctx: Context) {
   function session(agent: Agent) {
     let team = leaders.get(agent)
     if (!team) {
-      team = new Teamwork(
-        new ClientRegistry(),
-        new MainClient(new DshHost(agent, settling, (name) => leaders.get(agent)?.sessions.get(name))),
+      team = createTeamwork(
+        new DshHost(agent, settling, (name) => leaders.get(agent)?.sessions.get(name)),
         { harness: 'dsh', session: agent.id },
       )
       histories.set(team, journal('dsh', agent.id, process.env.TEAMWORK_OBSERVATION ?? 'metadata'))
@@ -217,7 +219,7 @@ export function nativeSessions(ctx: Context) {
     const createClient: ClientFactory = (member, observer) => {
       const preferences = new ModelPreferences(member.spec.role.config.models)
       let current: Child | undefined
-      return memberClient(observer, {
+      const harness: Harness = {
         probes: [
           {
             kind: 'health',
@@ -261,7 +263,8 @@ export function nativeSessions(ctx: Context) {
           current.steer = { input, resolve }
           return promise
         },
-      })
+      }
+      return memberClient(observer, harness, team.main.reader)
     }
     for (const role of playbook.roles.values())
       if (harnesses.get(role.id)?.native) team.clients.register(role.identity, createClient)
@@ -276,7 +279,7 @@ export function nativeSessions(ctx: Context) {
       },
     })
     registerAcpClients(
-      team.clients,
+      team,
       harnesses,
       run,
       (error) => ctx.logger.warn('teamwork ACP: %o', error),

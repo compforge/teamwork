@@ -15,6 +15,7 @@ import {
   readBoard,
   summarize,
 } from '@compforge/teamwork'
+import { createReader } from '@compforge/teamwork-adapters'
 import { project, totals, playbooks, sessionFeed } from '../web/session.js'
 import { activityLanes, timelineWindows, timing } from '../web/views.js'
 
@@ -515,9 +516,23 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
     }) + '\n',
   )
   assert.deepEqual(await (await get('context/claude/thread')).json(), {
-    thread: [{ time: Date.parse(sampledAt), used: 20 }],
+    main: [{ time: Date.parse(sampledAt), used: 20 }],
   })
   assert.deepEqual(await (await get('context/codex/thread')).json(), {})
+  log.record({
+    ...base,
+    id: 'review-started',
+    type: 'member.bound',
+    role: 'reviewer',
+    backend: 'acp',
+    harness: 'review',
+    harnessType: 'claude',
+    session: 'thread',
+  })
+  await log.flush()
+  assert.deepEqual(await (await get('context/codex/thread')).json(), {
+    'review-started': [{ time: Date.parse(sampledAt), used: 20 }],
+  })
   await appendFile(file, rename)
   assert.equal(await title(), 'Gallery design')
   await appendFile(file, '\n' + auto('Updated draft'))
@@ -553,7 +568,7 @@ test(
     })
     const host = {
       log() {},
-      main: new MainClient({ async run() {}, async close() {} }),
+      main: new MainClient({ async run() {}, async close() {} }, createReader()),
       clients: new ClientRegistry(() => ({ async close() {}, run: async () => 'done' })),
     }
     const scope = { harness: 'codex', session: 'thread' }
@@ -830,7 +845,7 @@ test('Main Session joins Board actions to their journal entries once, even with 
   const events = []
   const host = {
     observe: (e) => events.push(e),
-    main: new MainClient({ async run() {}, async close() {} }),
+    main: new MainClient({ async run() {}, async close() {} }, createReader()),
     log() {},
     clients: new ClientRegistry(() => ({ async close() {}, run: async () => '' })),
   }

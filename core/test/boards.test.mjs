@@ -1,4 +1,4 @@
-import { ScriptedClients, testMain } from './clients.mjs'
+import { ScriptedClients, testMain, testReader } from './clients.mjs'
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -325,8 +325,9 @@ test('a dead host leaves committed Board writes and no live claim', () => {
       '--input-type=module',
       '-e',
       `
-    import { loadPlaybook, PlaybookSession, MainClient,ClientRegistry } from '${new URL('../dist/index.js', import.meta.url).href}'
-    const run=new PlaybookSession(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},main:new MainClient({async run(){},async close(){}}),clients:new ClientRegistry()},${JSON.stringify(scope)})
+    import { testMain } from '${new URL('./clients.mjs', import.meta.url).href}'
+    import { loadPlaybook, PlaybookSession, ClientRegistry } from '${new URL('../dist/index.js', import.meta.url).href}'
+    const run=new PlaybookSession(await loadPlaybook(${JSON.stringify(definition)}),'Original',{log(){},main:testMain(),clients:new ClientRegistry()},${JSON.stringify(scope)})
     run.board.report('main','Before crash')
     process.exit(0)
   `,
@@ -512,10 +513,11 @@ test('a dead Main leaves one private reference per member, scoped to its Board a
       '--input-type=module',
       '-e',
       `
-    import {loadPlaybook,PlaybookSession,ClientRegistry,MainClient} from '${new URL('../dist/index.js', import.meta.url).href}'
+    import { testMain } from '${new URL('./clients.mjs', import.meta.url).href}'
+    import {loadPlaybook,PlaybookSession,ClientRegistry} from '${new URL('../dist/index.js', import.meta.url).href}'
     const pb = await loadPlaybook(${JSON.stringify(definition)})
     pb.roles.get('developer').config={harness:'codex',models:['test','second']}
-    const run = new PlaybookSession(pb,'Original',{cwd:'/project',log(){},main:new MainClient({async run(){},async close(){}}),clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
+    const run = new PlaybookSession(pb,'Original',{cwd:'/project',log(){},main:testMain(),clients:new ClientRegistry(()=>({async close(){},run: async()=>{}}))},${JSON.stringify(scope)})
     for (const name of ['api','ui']) run.bound(run.sendMessage('main',{content:'old task',receivers:['developer@'+name]}).receivers[0],'acp','private-'+name)
     process.exit(0)
   `,
@@ -678,14 +680,17 @@ test('removal survives restore without losing evidence or resurrecting old task 
 test('two Playbook sessions share one HostSession and close the host only at shutdown', async (t) => {
   let closed = 0
   const inputs = []
-  const main = new MainClient({
-    async run({ input }) {
-      inputs.push(input)
+  const main = new MainClient(
+    {
+      async run({ input }) {
+        inputs.push(input)
+      },
+      async close() {
+        closed++
+      },
     },
-    async close() {
-      closed++
-    },
-  })
+    testReader,
+  )
   const team = new Teamwork(new ClientRegistry(), main, scope)
   t.after(() => team.close())
   const left = team.open(playbook, { log() {} })

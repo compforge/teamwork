@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import {
-  ClientRegistry,
-  MainClient,
-  Teamwork,
   ExecutionUnconfirmed,
   discover,
   guidance,
@@ -14,6 +11,7 @@ import {
   type Seat,
 } from '@compforge/teamwork'
 import {
+  createTeamwork,
   LeaderBoards,
   leaderTools,
   memberClient,
@@ -43,9 +41,8 @@ const cwd = process.cwd()
 const history = journal('claude', session)
 const stop = new AbortController()
 const active = new Map<string, ClaudeHarness>()
-const team = new Teamwork(
-  new ClientRegistry(),
-  new MainClient({
+const team = createTeamwork(
+  {
     async run({ playbook, input, signal, idleSignal, heartbeat }) {
       signal.throwIfAborted()
       const live = team.sessions.get(playbook)
@@ -53,7 +50,7 @@ const team = new Teamwork(
       await request('notify', { text: 'Teamwork [' + playbook + '] ' + input })
     },
     async close() {},
-  }),
+  },
   { harness: 'claude', session },
 )
 
@@ -140,11 +137,11 @@ const boards = new LeaderBoards(
     for (const role of pb.roles.values()) {
       if (harnesses.get(role.id)?.native)
         team.clients.register(role.identity, ({ metadata: { id } }, observer, signal) =>
-          memberClient(observer, new ClaudeHarness({ run, id, signal })),
+          memberClient(observer, new ClaudeHarness({ run, id, signal }), team.main.reader),
         )
     }
     registerAcpClients(
-      team.clients,
+      team,
       harnesses,
       run,
       (error) => console.error('Teamwork ACP', error),

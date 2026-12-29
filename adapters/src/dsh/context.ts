@@ -2,8 +2,8 @@ import { glob } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
-import type { PlaybookEvent } from '@compforge/teamwork'
-import { usageReader, type Sample } from './context-samples.js'
+import type { ContextSample as Sample } from '@compforge/teamwork'
+import { usageReader } from '../shared/context-samples.js'
 
 // DSH appends one Zstandard frame per batch. Node can return plaintext from
 // an unfinished frame, so locate the last block and checksum before decoding.
@@ -69,7 +69,7 @@ function sample(line: Buffer, state: { window?: number }): Sample | undefined {
  */
 export function dshContext(home = process.env.DSH_HOME || join(homedir(), '.dsh')) {
   const dir = join(home, 'sessions')
-  const read = usageReader(
+  return usageReader(
     'DSH',
     sample,
     async function* (ids) {
@@ -86,14 +86,4 @@ export function dshContext(home = process.env.DSH_HOME || join(homedir(), '.dsh'
     },
     batches,
   )
-  return async (main: string | undefined, events: PlaybookEvent[]) => {
-    if (!events.length) return {}
-    const starts = new Map<string, number>()
-    if (main) starts.set(main, Date.parse(events[0]!.time))
-    for (const e of events) {
-      if (e.type !== 'member.bound' || !e.session || starts.has(e.session)) continue
-      if (e.harnessType === 'dsh' || e.backend === 'dsh') starts.set(e.session, Date.parse(e.time))
-    }
-    return read(starts)
-  }
 }
