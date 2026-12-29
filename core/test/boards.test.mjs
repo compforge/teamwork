@@ -2,7 +2,16 @@ import { ScriptedClients, testMain } from './clients.mjs'
 import { test, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -131,6 +140,99 @@ test('reopening preserves evidence and identity without replaying deliveries or 
   }
 })
 
+test('Artifact edits are silent and historical messages keep immutable paths', async () => {
+  const run = new PlaybookSession(playbook, 'Check dates', host, scope)
+  try {
+    const root = run.readMembers('main').artifactRoot
+    run.board.report('main', 'Starting')
+    assert.equal(existsSync(root), false)
+    mkdirSync(join(root, 'dates'), { recursive: true })
+    const files = ['dates/report.md', 'metrics.json']
+    for (const file of files) writeFileSync(join(root, file), 'private body')
+    const paths = [...files]
+    const post = run.sendMessage('main', { kind: 'progress', content: 'Checked', artifacts: paths })
+    paths.pop()
+    assert.deepEqual(post.artifacts, files)
+    assert.ok(Object.isFrozen(post.artifacts))
+    writeFileSync(join(root, files[0]), 'revised')
+    rmSync(join(root, files[1]))
+    await tick()
+    const saved = run.board.read('main', post.id)
+    assert.ok(Object.isFrozen(saved.artifacts))
+    assert.deepEqual(saved, post)
+    assert.deepEqual(run.board.list('main').messages.at(-1).artifacts, files)
+    assert.equal(snapshot().messages.length, 2)
+    assert.doesNotMatch(JSON.stringify(snapshot()), /private body|revised/)
+    assert.doesNotMatch(
+      JSON.stringify(readBoardActivity(scope.harness, scope.session, playbook.name)),
+      /metrics.json/,
+    )
+  } finally {
+    await run.close()
+  }
+})
+
+test('oversized Artifact lists remain readable by ID without blocking pagination', async () => {
+  const run = new PlaybookSession(playbook, 'Check evidence', host, scope)
+  try {
+    const { artifactRoot } = run.board
+    mkdirSync(artifactRoot)
+    const artifacts = Array.from({ length: 40 }, (_, i) => i + '-' + 'x'.repeat(210))
+    for (const path of artifacts) writeFileSync(join(artifactRoot, path), '')
+    const before = run.board.report('main', 'Starting')
+    const post = run.sendMessage('main', { content: 'Ready', artifacts })
+    const page = run.board.list('main', { after: before.id })
+    assert.equal(page.messages[0].id, post.id)
+    assert.equal(page.messages[0].artifacts, undefined)
+    assert.deepEqual(run.board.read('main', post.id).artifacts, artifacts)
+  } finally {
+    await run.close()
+  }
+})
+
+test('invalid Artifact references fail before assigning members or publishing', async () => {
+  const run = new PlaybookSession(playbook, 'Check references', host, scope)
+  try {
+    const root = run.board.artifactRoot
+    const post = (artifacts) =>
+      run.sendMessage('main', {
+        topic: 'changes.ready',
+        receivers: ['developer'],
+        content: 'Inspect',
+        artifacts,
+      })
+    symlinkSync(process.env.HOME, root)
+    assert.throws(() => post(['file']), /artifacts directory/)
+    unlinkSync(root)
+    mkdirSync(root)
+    writeFileSync(join(root, 'file'), 'ok')
+    symlinkSync(join(root, 'file'), join(root, 'alias'))
+    symlinkSync(root, join(root, 'link'))
+    for (const bad of [
+      '../board.sqlite',
+      '/file',
+      './file',
+      'file/',
+      'C:/file',
+      'a\\b',
+      'a\0b',
+      'missing',
+      'link/file',
+      'alias',
+      'link',
+      '',
+      null,
+    ]) {
+      assert.throws(() => post(['file', bad]), /Artifact/)
+    }
+    assert.throws(() => post('file'), /Artifact/)
+    assert.equal(run.status().members.length, 1)
+    assert.deepEqual(snapshot().messages, [])
+  } finally {
+    await run.close()
+  }
+})
+
 test('same member on separate Boards has no shared context across sessions, harnesses or Playbooks', () => {
   assert.deepEqual(listBoards('codex'), [])
   assert.throws(snapshot)
@@ -145,6 +247,7 @@ test('same member on separate Boards has no shared context across sessions, harn
     [{ ...playbook, name: 'another' }, scope],
   ]) {
     const run = new PlaybookSession(pb, 'Second', host, location)
+    assert.notEqual(run.board.artifactRoot, first.board.artifactRoot)
     const board = readBoard(location.harness, location.session, pb.name)
     assert.equal(board.members[0].identity, pb.name + '/leader/main')
     assert.deepEqual(board.messages, [])

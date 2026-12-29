@@ -8,7 +8,7 @@
 
 **Board 承载协作，Controller 驱动协作，Member 按需判断和执行。**
 
-- Board 是团队共享上下文、开展协作的地方。成员围绕目标交换消息，可以查阅彼此的进展和证据。
+- Board 是团队共享上下文、开展协作的地方。成员围绕目标交换消息，可以查阅彼此的进展和证据。消息可引用本队的 [Artifact](docs/board.md#artifacts)。消息中的路径固定，文件内容可更新。文件变更不会触发投递。
 - 每块运行中的 Board 可以有多个 [Board Controller](docs/board.md#board-controller)。它们按规则检查目标、成员状态和消息，通过成员状态与 Member Controller 协作。需要成员判断或执行时，再发送系统消息。
 - 每位成员都有一个 [Member Controller](docs/member.md#member-controller)，按序向 Client 投递工作。Member Controller 根据状态按 `kind` 发起单次探测，Harness 提供具体实现。一个 Role 可以由多位 Member 承担，各自保留独立的工作上下文。
 
@@ -60,7 +60,7 @@ teamwork/
 │   └── src/
 │       ├── harnesses.ts        # 静态 HarnessConfig、角色覆盖和指纹
 │       ├── loader/             # Playbook 分层发现、角色与授权规则校验
-│       ├── board/              # 目标、消息、操作记录和 SQLite 存储
+│       ├── board/              # 目标、消息、Artifact 引用、操作记录和 SQLite 存储
 │       ├── runtime/
 │       │   ├── teamwork.ts     # Main Session、跨团队地址解析
 │       │   ├── playbook-session-manager.ts # 会话索引、规则注册和共享时钟

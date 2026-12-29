@@ -24,7 +24,7 @@ import { CodexHost } from './main.js'
 import { CodexHarness } from './harness.js'
 import { observeLeader } from './observe.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.28.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.29.0' })
 const leaders = new Map<string, LeaderSession>()
 let stopping = false
 

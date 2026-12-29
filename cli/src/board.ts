@@ -7,6 +7,7 @@ export function roleOf(sender: string) {
 
 export function fields(message: Message): [string, unknown][] {
   const data: [string, unknown][] = [['content', message.content]]
+  if (message.artifacts?.length) data.push(['artifacts', message.artifacts])
   if (message.receivers.length) data.push(['receivers', message.receivers])
   if (message.kind === 'progress' && message.where) data.push(['where', message.where])
   if (message.task) data.push(['task', message.task])

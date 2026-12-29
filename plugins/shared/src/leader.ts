@@ -114,6 +114,7 @@ export class LeaderBoards {
         run?.board.reviewMembers('main')
         return {
           playbook: name,
+          artifactRoot: status?.artifactRoot ?? saved?.artifactRoot,
           warning,
           maxGoals: pb && (pb.config.maxGoals ?? 5),
           maxMembers: pb?.config.maxMembers,

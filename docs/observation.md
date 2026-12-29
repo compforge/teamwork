@@ -119,7 +119,7 @@ Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下
 
 ## 本地数据与隐私
 
-每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。同一宿主的同一主会话下，各团队共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。Board 覆盖保存最新成员快照，事件日志按会话追加，目前没有按大小自动轮转。
+每块 Board 存放在 `~/.teamwork/sessions/<harness>/<session>/<playbook>/board.sqlite`。[Artifact](board.md#artifacts) 文件保存在数据库旁的 `artifacts/`。消息和完整观测日志会保留引用路径，不会自动复制文件内容。同一宿主的同一主会话下，各团队共用 `~/.teamwork/sessions/<harness>/<session>/events.jsonl`。Board 覆盖保存最新成员快照，事件日志按会话追加，目前没有按大小自动轮转。
 
 在 Codex MCP 服务或 DSH 宿主进程的环境中设置 `TEAMWORK_OBSERVATION`。确认环境变量确实传给插件进程。
 

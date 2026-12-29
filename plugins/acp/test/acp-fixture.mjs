@@ -1,5 +1,6 @@
 // Deterministic ACP peer. Each revision goes through the real stdio MCP bridge.
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
@@ -41,7 +42,15 @@ async function handle(method, params) {
     const message = JSON.parse(input.split('\n').at(-1))
     if (message.content === 'inspect') {
       assert.equal(message.kind, 'question')
-      await call('post_message', { kind: 'answer', replyTo: message.id, content: 'checked' })
+      const { artifacts } = message
+      if (artifacts) {
+        assert.deepEqual(artifacts, ['review.md'])
+        const { artifactRoot } = await call('read_members', {})
+        const file = join(artifactRoot, 'review.md')
+        assert.equal(readFileSync(file, 'utf8'), 'draft')
+        writeFileSync(file, 'reviewed')
+      }
+      await call('post_message', { kind: 'answer', replyTo: message.id, content: 'checked', artifacts })
       return { stopReason: 'end_turn' }
     }
     if (!revision) assert.match(input, /You are developer/)

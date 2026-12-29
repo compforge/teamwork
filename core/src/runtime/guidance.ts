@@ -19,6 +19,8 @@ export function guidance({ run, id }: Seat, skills: string) {
     `Active Playbook ${run.playbook.name}. You are ${id}. Shared goal: ${run.goal ?? 'Check read_goals and the incoming work.'}`,
     leader &&
       `You lead this team alongside any other teams in this Main Session. Scope Board calls with playbook=${run.playbook.name} or post to playbook/role or playbook/role/member. Only one Board per message.`,
+    run.board.artifactRoot &&
+      `Prefer short messages and reuse existing evidence. For large or evolving material use native file tools within host permissions under this Board's artifactRoot: ${run.board.artifactRoot}. Create directories only as needed. Pass existing relative paths in post_message's artifacts array. References point to current files. Edits do not notify others.`,
     leader && `Open goal limit: maxGoals=${run.board.maxGoals}.`,
     maxMembers !== undefined &&
       `Playbook maxMembers=${maxMembers} across all roles, excluding the Leader. Direct messages and watch wakeups share this limit.`,

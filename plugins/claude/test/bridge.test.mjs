@@ -153,8 +153,13 @@ test(
     const member = await idle()
     assert.match(JSON.stringify(member), /second result/)
     assert.equal(agents.length, 1)
+    const { artifactRoot } = JSON.parse((await call('read_members')).result)
+    mkdirSync(artifactRoot)
+    const file = join(artifactRoot, 'review.md')
+    writeFileSync(file, 'draft')
     await call('post_message', {
       receivers: ['patch-review/reviewer'],
+      artifacts: ['review.md'],
       kind: 'question',
       content: 'inspect',
     })
@@ -164,7 +169,11 @@ test(
       receiver: 'main',
       kind: 'answer',
     })
-    assert.equal(JSON.parse(result.result).messages[0]?.preview, 'checked')
+    const [answer] = JSON.parse(result.result).messages
+    assert.equal(answer.preview, 'checked')
+    assert.deepEqual(answer.artifacts, ['review.md'])
+    assert.equal(readFileSync(file, 'utf8'), 'reviewed')
+    assert.ok(notices.some((text) => text.includes('"artifacts":["review.md"]')))
     assert.equal(agents.length, 1)
     await event('session.end', {})
     assert.equal(child.exitCode, 0)

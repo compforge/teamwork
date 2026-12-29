@@ -63,6 +63,12 @@ export const messageTools = [
       ),
       kind,
       topic: opt.describe('Exact topic. The system. prefix is reserved.'),
+      artifacts: z
+        .array(str)
+        .optional()
+        .describe(
+          'Paths to existing files relative to artifactRoot from read_members, e.g. ["review/notes.md"]. Use / separators and no symlinks. References resolve to current contents. Describe the update in content.',
+        ),
       receivers: z.array(str).optional(),
       task: opt,
       replyTo: opt.describe('ID of a message on this Board. Required for kind answer.'),
@@ -79,7 +85,7 @@ export const messageTools = [
   ),
   tool(
     'read_messages',
-    'Read full shared messages by ids, or list chronological previews with optional filters and substring query. Use before or after for another page. Reads never consume work.',
+    'Read full shared messages by ids, or list chronological previews with optional filters and substring query. Use before or after for another page. Artifact references point to current files under artifactRoot on this Board. Reads never consume work.',
     {
       ids: z.array(str).min(1).max(50).optional(),
       kind,
@@ -103,7 +109,7 @@ export const messageTools = [
   ),
   tool(
     'read_members',
-    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. Send to a role ID or an existing member ID. Members show phase, activity, conditions and the latest reported progress. Check its task and time. Use read_messages with progress.messageId for the full post. Silent indicates missing activity. Healthy reports a backend check. Neither proves work has stopped. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
+    'Find responsibilities, watched topics and capacity in roles, including unassigned roles. For an open or saved Board, artifactRoot gives the location for optional shared files. The directory may not exist yet. Send to a role ID or an existing member ID. Members show phase, activity, conditions and the latest reported progress. Check its task and time. Use read_messages with progress.messageId for the full post. Silent indicates missing activity. Healthy reports a backend check. Neither proves work has stopped. Pending counts inputs awaiting backend admission. A running member can have zero pending inputs. Members see only their own team. Main also receives results and faults.',
     {},
     ({ run, id }) => run.readMembers(id),
   ),

@@ -87,9 +87,10 @@ Start a new conversation in the target project and ask “Which Playbooks are av
 
 - **Delegation.** The Leader delegates when a role fits and capacity allows. Otherwise it explains the constraint and covers work within its permissions. Independent checks and human approvals still apply.
 - **Multiple teams.** One Main Session can lead several Playbooks. Each has its own Board. The Leader can inspect roles, members and goals across teams. Other members see only their own Board. Everyone on that Board can read direct messages.
+- **Sharing results.** Put the conclusion in the message. For a report the team will keep updating, a message can also reference a file on that Board as an [Artifact](docs/board.md#artifacts). Opening the reference shows the current file. After an edit, send a message to notify others.
 - **Waiting.** In Codex, the Leader can call `wait_updates` across teams during the current turn. After the turn ends, Codex needs new input. DSH and Claude Code wake the Leader automatically. The Leader still verifies the result when everyone is idle.
 - **Resolving disagreements.** If two members keep exchanging messages on one task, the Leader gets a [loop advisory](docs/board.md#loopcontroller) with the relevant post IDs. Delivery continues. If a decision is needed, the Leader sends one message on the same task directly to both members.
-- **Continuing work.** Resume the same conversation and ask the Leader to check the previous changes before continuing. Goals and messages survive a restart. New work triggers best-effort member session recovery. Queues are never replayed. Check files and external effects when execution is uncertain.
+- **Continuing work.** Resume the same conversation and ask the Leader to check the previous changes before continuing. Goals, messages and Artifacts survive a restart. New work triggers best-effort member session recovery. Queues are never replayed. Check files and external effects when execution is uncertain.
 
 ## Configure members
 

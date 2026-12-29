@@ -346,6 +346,8 @@ function message(board, post, openTime) {
   })
   expand.setAttribute('aria-expanded', 'false')
   content.append(body, expand)
+  for (const path of post.artifacts ?? [])
+    content.append(el('div', 'row', small('Artifact'), el('code', 'inline', path)))
   const avatar = el('span', 'avatar', post.sender[0].toUpperCase())
   avatar.setAttribute('aria-hidden', 'true')
   const article = el('article', '', avatar, content)
