@@ -182,7 +182,7 @@ async function main(args: string[]) {
     const harnesses = values.harness === undefined ? hosts : [harnessName(values.harness)]
     if (command === 'sessions') {
       if (positionals.length) throw new Error('Expected no session ID')
-      const { list } = await sessionCatalog(harnesses)
+      const { list } = sessionCatalog(harnesses)
       for (const row of await list()) {
         const names = new Set([...row.boards, ...row.runs].map((b) => b.playbook).filter(Boolean))
         const title = row.name?.replace(/[\t\r\n]/g, ' ') ?? ''

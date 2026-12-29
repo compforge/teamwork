@@ -12,6 +12,18 @@ Host 是服务于 `main` 的 Harness，负责把通知送入用户已有的主�
 
 ## Client 契约
 
+Core 通过 [Client](../core/src/runtime/client.ts) 描述对 Harness 的三类需求。插件把宿主 SDK、App Server 或 ACP 等 backend 的行为适配到这些契约。调用方可以单独依赖其中一项能力。
+
+| 能力 | 调用 | 语义 |
+| --- | --- | --- |
+| Runner | `run`、`steer`、`close` | 接收输入，管理执行资源 |
+| Reader | `getSession` | 根据 SessionRef 读取会话，支持离线查询 |
+| Probe | `probe` | 检查当前绑定的一个条件，按 `kind` 选取 |
+
+### Runner
+
+普通成员的 `Runner.run` 在收件箱接收输入时完成，`Harness.run` 在这一轮执行结束时返回结果。例如成员正在执行 A，随后接收 B，Controller 可以在 B 入队后继续投递。收件箱等 A 结束后才调用 `Harness.run(B)`，并通过 `onResult` 上报结果。主会话的 `Host.run` 只确认宿主接收通知。
+
 [Controller](member.md#reconcile) 为每条输入调用一次 [Client](../core/src/runtime/client.ts)。`run(input)` 和 `steer(input)` 返回的 Promise 在插件接收消息后完成。拒绝表示投递失败。输入包含 `deliveryId`、`playbook`、单条正文 `input`、`heartbeat` 和取消信号 `signal`，路由消息还可携带 `postId` 和 `task`。关闭时等待 `close()` 清理相关资源。
 
 | MemberObserver 回调 | 插件职责 |
@@ -23,6 +35,14 @@ Host 是服务于 `main` 的 Harness，负责把通知送入用户已有的主�
 | `onIdle()` | 插件确认已无工作时通知 Controller |
 
 Codex、DSH、Claude Code 和 ACP 共用[插件收件箱](../plugins/shared/src/inbox.ts)。它串行使用原生会话，仅在当前任务可接收补充时尝试原生 steer。明确拒绝时按原顺序执行，结果不明时告警并避免重放。未决的补充请求结束后才能复用会话。其他 Harness 可自行安排积压处理。MainClient 另有[投递契约](#mainclient-与宿主通知)。
+
+### Reader
+
+Core 定义 Reader 契约。[adapters](../adapters/src/reader.ts) 提供 `createReader()`，按会话引用选择 [Codex](../adapters/src/codex/reader.ts)、[Claude Code](../adapters/src/claude/reader.ts) 或 [DSH](../adapters/src/dsh/reader.ts) 实现。主会话按宿主选择，成员按绑定时的 `harnessType` 选择。例如 Claude Code 经 ACP 派发给 Codex 成员时，成员用量来自 Codex rollout。
+
+插件在创建 MainClient 时注入 Reader，原生和 ACP 成员共用同一主会话的读取缓存。运行中的 Client 可以直接调用 `getSession(ref, opts)`。Inspector 独立创建 Reader，查询历史会话无需创建成员、启动宿主或恢复连接。同一轮并发查询按数据源合并，刷新时增量读取完整记录。
+
+[SessionRef](../core/src/runtime/session.ts) 提供定位和恢复所需的私有信息。返回的 Session 只含身份和选取的公开字段。默认查询标题，Timeline 通过 `{ include: { contextUsage: true }, since }` 读取从指定时间（Unix 毫秒，含边界）开始的[用量样本](observation.md#上下文使用)。字段未请求或来源不可用时省略。已读取日志但没有匹配样本时返回空数组。
 
 ### Probe
 

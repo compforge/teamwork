@@ -12,7 +12,7 @@ export interface HarnessConfig {
 }
 export type ResolvedHarnessConfig = HarnessConfig & {
   fingerprint: string
-  codexHomeId?: string
+  homeId?: string
 }
 
 function object(value: unknown, fields?: string[]): Record<string, unknown> {
@@ -99,5 +99,5 @@ export function resolveConfig(harness: HarnessConfig): ResolvedHarnessConfig {
       home?.id,
     ]),
   )
-  return { ...harness, fingerprint, codexHomeId: home?.id }
+  return { ...harness, fingerprint, homeId: home?.id }
 }

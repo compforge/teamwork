@@ -1,11 +1,7 @@
+import { createReader } from '@compforge/teamwork-adapters'
 import { inspectorAssets } from './assets.js'
-import { claudeContext } from './claude-context.js'
-import { claudeSessionNames } from './claude-names.js'
-import { dshContext } from './dsh-context.js'
-import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
-import { codexContext, codexHomes } from './codex-context.js'
 import {
   isMessageKind,
   listBoards,
@@ -15,8 +11,11 @@ import {
   readBoardPage,
   readEvents,
   sessions,
+  observedSessions,
   summarize,
   type BoardQuery,
+  type PlaybookEvent,
+  type Reader,
 } from '@compforge/teamwork'
 
 async function describe(harness: string, session: string) {
@@ -48,7 +47,6 @@ function boardQuery(params: URLSearchParams): BoardQuery {
 
 type BoardRow = ReturnType<typeof listBoards>[number] &
   Partial<ReturnType<typeof readBoardCounts>> & { unavailable?: boolean }
-type NameIndex = (ids: Set<string>) => Promise<Map<string, string> | undefined>
 type SessionRow = Awaited<ReturnType<typeof describe>> & {
   harness: string
   session: string
@@ -62,7 +60,7 @@ type SessionRow = Awaited<ReturnType<typeof describe>> & {
 // @spec A Main Session is discoverable from either source. Cache counts, never message bodies.
 // @case id=board-only,desc=recording disabled,expect=one session even with several Boards
 // @link docs/observation.md#查看主会话
-function catalog(harness: string, indexes: NameIndex[]) {
+function catalog(harness: string, reader: Reader) {
   const cache = new Map<string, { stamp: string; summary: Awaited<ReturnType<typeof describe>> }>()
   const boards = new Map<string, BoardRow>()
   return async () => {
@@ -109,11 +107,17 @@ function catalog(harness: string, indexes: NameIndex[]) {
       index.set(session, record)
     }
     for (const key of stale) boards.delete(key)
-    for (const resolveNames of indexes) {
-      if (!index.size) break
-      const names = await resolveNames(new Set(index.keys()))
-      if (names) for (const row of index.values()) row.name ??= names.get(row.session)
-    }
+    await Promise.all(
+      Array.from(index.values(), async (row) => {
+        const session = await reader.getSession({
+          id: row.session,
+          harness,
+          harnessType: harness,
+          backend: 'host',
+        })
+        row.name = session.title
+      }),
+    )
     return [...index.values()]
   }
 }
@@ -121,30 +125,33 @@ function catalog(harness: string, indexes: NameIndex[]) {
 // @spec Playbook sessions share their main session ID within a host. Keep each host's caches separate.
 // @case id=same-id,desc=Claude and Codex share a session ID,expect=distinct rows with names from their own host
 // @link docs/observation.md#查看主会话
-export async function sessionCatalog(harnesses: string[]) {
-  const homes = harnesses.includes('codex') ? await codexHomes() : new Map<string, string>()
-  const catalogs = harnesses.map((host) => {
-    if (host === 'codex') return catalog(host, Array.from(homes.values(), codexSessionNames))
-    if (host === 'claude') return catalog(host, [claudeSessionNames()])
-    return catalog(host, [])
-  })
+export function sessionCatalog(harnesses: string[]) {
+  const reader = createReader()
+  const catalogs = harnesses.map((host) => catalog(host, reader))
   const list = async () => {
     const groups = await Promise.all(catalogs.map((list) => list()))
     return groups.flat().sort((a, b) => b.updated.localeCompare(a.updated))
   }
-  return { list, homes }
+  return { list, reader }
 }
 
-/**
- * @spec A session's host selects its Main usage reader. Member bindings can select readers from other hosts.
- * @case id=mixed-context,desc=a Claude Main binds a Codex ACP member,expect=the Timeline can draw both traces
- * @link docs/observation.md#上下文使用
- */
+export async function sessionContext(
+  reader: Reader,
+  harness: string,
+  main: string,
+  events: PlaybookEvent[],
+) {
+  const traces = await Promise.all(
+    observedSessions(harness, main, events).map(async ({ ref, since, eventId }) => {
+      const session = await reader.getSession(ref, { include: { contextUsage: true }, since })
+      return [eventId ?? 'main', session.contextUsage] as const
+    }),
+  )
+  return Object.fromEntries(traces.filter(([, samples]) => samples?.length))
+}
+
 export async function inspect(harnesses: string[], session?: string) {
-  const { list, homes } = await sessionCatalog(harnesses)
-  const readCodexContext = codexContext(homes.size ? homes : await codexHomes())
-  const readClaudeContext = claudeContext()
-  const readDshContext = dshContext()
+  const { list, reader } = sessionCatalog(harnesses)
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
@@ -189,12 +196,7 @@ export async function inspect(harnesses: string[], session?: string) {
       } else if (team !== undefined) return deny()
       else if (resource === 'context') {
         const { events } = await readEvents(harness, main)
-        const [codex, claude, dsh] = await Promise.all([
-          readCodexContext(harness === 'codex' ? main : undefined, events),
-          readClaudeContext(harness === 'claude' ? main : undefined, events),
-          readDshContext(harness === 'dsh' ? main : undefined, events),
-        ])
-        res.end(JSON.stringify({ ...codex, ...claude, ...dsh }))
+        res.end(JSON.stringify(await sessionContext(reader, harness, main, events)))
       } else if (resource === 'events') {
         const data = await readEvents(harness, main)
         // Saved publications open on the Board. Keep journal-only messages readable here.

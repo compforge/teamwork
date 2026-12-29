@@ -504,16 +504,14 @@ export function contextSeries(groups, label, main, context, person) {
   if (!context) return []
   const lines = []
   const points = (id) => (Object.hasOwn(context, id) ? context[id] : [])
-  const mainSamples = points(main)
+  const mainSamples = points('main')
   if (mainSamples.length && (!person || groups.some((g) => label(g, g.main) === person)))
     lines.push({ name: 'Main', session: main, points: mainSamples })
   for (const g of groups) {
-    const seen = new Set()
     for (const e of g.events) {
-      if (e.type !== 'member.bound' || !e.session || seen.has(e.session)) continue
-      seen.add(e.session)
+      if (e.type !== 'member.bound' || !e.session) continue
       const name = label(g, e.role)
-      const samples = points(e.session)
+      const samples = points(e.id)
       if (samples.length && (!person || name === person))
         lines.push({ name, session: e.session, points: samples })
     }

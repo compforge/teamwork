@@ -1,0 +1,11 @@
+{
+  "name": "@compforge/teamwork-adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/reader.js",
+  "types": "dist/reader.d.ts",
+  "dependencies": {
+    "@compforge/teamwork": "workspace:*"
+  }
+}

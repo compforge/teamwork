@@ -76,6 +76,10 @@ teamwork/
 │       │   │   └── member/     # 单个成员的投递、状态、探测与故障处理
 │       │   └── client.ts       # Client 契约、ClientRegistry 和 MainClient
 │       └── observation/        # 事件定义、追加日志和投递与成员活动统计
+├── adapters/src/              # 根据会话引用选择 Reader，离线读取标题和用量
+│   ├── reader.ts              # 根据 Harness 类型和本地配置选择实现
+│   ├── codex/、claude/、dsh/   # 各宿主的会话索引和日志格式
+│   └── shared/                # 批量查询、增量采样
 ├── plugins/
 │   ├── codex/
 │   │   ├── plugin/             # Leader Skill、插件清单、Hook 和 MCP 配置
@@ -107,7 +111,7 @@ teamwork/
 
 - 先选 Board，再解析本地地址。一个 Main Session 内以 `playbook/role/name` 唯一标识成员。操作身份来自当前绑定。跨团队共享由 Leader 明确转述。权限、队列和迟到结果必须限定在原绑定内。
 - 能用确定性规则观察和触发的协作事项，优先交给 Controller。需要判断或执行时，再把证据和行动请求交给相应的 Member。例如，Controller 统计消息往来次数并附上原帖引用，Leader 判断是否存在分歧、如何裁决。
-- Core 负责投递顺序与方法选择，Harness 管理积压、会话和进程。插件和 CLI 通过 Core 公共入口接入。CLI 保持独立于宿主 SDK。
+- Core 负责投递顺序与方法选择，Harness 管理积压、会话和进程。插件和 CLI 通过 Core 公共入口接入。Core 定义 Reader 契约，adapters 实现本地会话读取。CLI 和 adapters 保持独立于宿主 SDK。
 - 区分宿主已接收通知、成员本轮完成、团队空闲和用户目标达成。Main 的投递不计入委派工作量。只有 Leader 能对照目标验收。
 - Session 复用是 best effort。执行结果不明时保留诊断信息，禁止盲目重放。Board 权限只约束协作，文件、命令和审批由 Harness 控制。
 - 记录操作保留 delivery ID。观测失败不能改变调度。可选的人类输入只进入主会话日志，避免记录凭据。

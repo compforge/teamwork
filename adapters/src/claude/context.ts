@@ -1,8 +1,8 @@
 import { glob } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { PlaybookEvent } from '@compforge/teamwork'
-import { claudeProjects } from './claude-names.js'
-import { usageReader, type Sample } from './context-samples.js'
+import { claudeProjects } from './names.js'
+import type { ContextSample as Sample } from '@compforge/teamwork'
+import { usageReader } from '../shared/context-samples.js'
 
 function sample(line: Buffer): Sample | undefined {
   if (!line.includes('"usage"')) return
@@ -34,7 +34,7 @@ function sample(line: Buffer): Sample | undefined {
  * @link docs/observation.md#上下文使用
  */
 export function claudeContext(projects = claudeProjects()) {
-  const read = usageReader('Claude', sample, async function* (keys) {
+  return usageReader('Claude', sample, async function* (keys) {
     const children = new Map<string, string[]>()
     for (const key of keys) {
       const [parent, child] = key.split('/')
@@ -51,22 +51,4 @@ export function claudeContext(projects = claudeProjects()) {
       }
     }
   })
-  return async (main: string | undefined, events: PlaybookEvent[]) => {
-    if (!events.length) return {}
-    const starts = new Map<string, number>()
-    if (main) starts.set(main, Date.parse(events[0]!.time))
-    for (const e of events) {
-      if (e.type !== 'member.bound' || !e.session || !/^[a-z\d-]+$/i.test(e.session)) continue
-      if (e.backend === 'claude' && main) {
-        const key = main + '/' + e.session
-        if (!starts.has(key)) starts.set(key, Date.parse(e.time))
-      } else if (e.harnessType === 'claude' && e.backend === 'acp' && !starts.has(e.session)) {
-        starts.set(e.session, Date.parse(e.time))
-      }
-    }
-    const samples = await read(starts)
-    return Object.fromEntries(
-      Object.entries(samples).map(([id, points]) => [id.split('/').at(-1), points]),
-    )
-  }
 }

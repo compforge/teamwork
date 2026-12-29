@@ -98,7 +98,7 @@ teamwork tail <thread-id>
 
 ### 上下文使用
 
-**Context usage** 展示主会话和已绑定成员的用量。Inspector 按各会话的 Harness 读取本地采样，主会话和成员可以来自不同 Harness。面板会提示当前选择或时间范围缺少样本。主会话跨团队共享，成员替换会话后另起曲线。
+**Context usage** 在同一条 Timeline 中展示主会话和各成员的用量。`--harness` 只筛选主会话，成员可以使用其他 Harness。Inspector 通过 [Reader](harness.md#reader) 读取采样，按首次绑定事件关联成员曲线。即使多个 Harness 分配了相同的会话 ID，用量也各自独立。面板会提示当前选择或时间范围缺少样本。主会话跨团队共享，成员替换会话后另起曲线。
 
 - Codex 从已配置的 Codex Home 读取 rollout 的 `token_count`，用 `last_token_usage.total_tokens` 作为用量，有窗口大小时同时显示占比。主会话缺样时会在其余已配置的 Codex Home 中查找。
 - Claude Code 从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的会话 transcript 读取 assistant 用量，合计输入、缓存创建、缓存读取和输出 token。原生成员从主会话对应的 `subagents` 目录读取。Claude transcript 没有窗口大小时仅显示 token 数。

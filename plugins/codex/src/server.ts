@@ -7,24 +7,28 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import {
   ExecutionUnconfirmed,
   PlaybookSession,
-  ClientRegistry,
   journal,
   listBoards,
   discover,
   guidance,
   codexHome,
-  Teamwork,
-  MainClient,
+  type Teamwork,
   type Role,
   type Playbook,
 } from '@compforge/teamwork'
 import { registerAcpClients, installedAdapters, diagnostic, output } from '@compforge/teamwork-acp'
-import { resolveHarnesses, memberClient, leaderTools, LeaderBoards } from '@compforge/teamwork-shared'
+import {
+  createTeamwork,
+  resolveHarnesses,
+  memberClient,
+  leaderTools,
+  LeaderBoards,
+} from '@compforge/teamwork-shared'
 import { CodexHost } from './main.js'
 import { CodexHarness } from './harness.js'
 import { observeLeader } from './observe.js'
 
-const server = new McpServer({ name: 'teamwork-leader', version: '0.29.0' })
+const server = new McpServer({ name: 'teamwork-leader', version: '0.30.0' })
 const leaders = new Map<string, LeaderSession>()
 let stopping = false
 
@@ -62,7 +66,7 @@ class LeaderSession {
   ) {
     this.history = journal('codex', id)
     this.host = new CodexHost((name) => !!this.team.sessions.get(name)?.mainReminderDue)
-    this.team = new Teamwork(new ClientRegistry(), new MainClient(this.host), {
+    this.team = createTeamwork(this.host, {
       harness: 'codex',
       session: id,
     })
@@ -83,7 +87,7 @@ class LeaderSession {
     const run = this.team.open(playbook, {
       cwd: this.cwd,
       harnesses,
-      codexHomeId: codexHome().id,
+      homeId: codexHome().id,
       observe: this.history.record,
       log(event, detail) {
         console.error('Teamwork', name, event, detail)
@@ -93,11 +97,15 @@ class LeaderSession {
       const harness = harnesses.get(role.id)
       if (harness?.native)
         this.team.clients.register(role.identity, ({ metadata: { id } }, observer, signal) =>
-          memberClient(observer, new CodexHarness({ run, id, signal }, this.cwd, harness.env)),
+          memberClient(
+            observer,
+            new CodexHarness({ run, id, signal }, this.cwd, harness.env),
+            this.team.main.reader,
+          ),
         )
     }
     registerAcpClients(
-      this.team.clients,
+      this.team,
       harnesses,
       run,
       (error) => console.error('Teamwork ACP', error),
