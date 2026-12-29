@@ -461,7 +461,9 @@ body:has(#board:not(:empty)) .wrap {
   min-width: 0;
 }
 .resources .goals {
-  max-height: calc(var(--board-height) * 0.5);
+  /* Reserve two timestamps and three lines per goal, plus the panel heading. */
+  min-height: 12lh;
+  max-height: max(13.5lh, calc(var(--board-height) * 0.5));
 }
 #board h2 {
   margin-bottom: 9px;
@@ -675,7 +677,8 @@ body:has(#board:not(:empty)) .wrap {
 .conversation {
   padding: 0;
   position: relative;
-  height: var(--board-height);
+  height: max(460px, calc(100dvh - 220px));
+  scroll-margin-bottom: 12px;
   display: flex;
   flex-direction: column;
 }
@@ -686,6 +689,12 @@ body:has(#board:not(:empty)) .wrap {
 }
 .conversation > small {
   padding: 10px 20px;
+}
+@media (max-width: 1140px) {
+  /* The message filters wrap onto a second row. */
+  .conversation {
+    height: max(460px, calc(100dvh - 268px));
+  }
 }
 @media (max-width: 960px) {
   .workspace:has(#board:not(:empty)) {
