@@ -4,6 +4,9 @@ import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { constants, zstdCompressSync } from 'node:zlib'
+import { dshContext } from '../dist/dsh-context.js'
+import { claudeContext } from '../dist/claude-context.js'
 import { codexContext, codexHomes } from '../dist/codex-context.js'
 import { contextRows, contextSeries } from '../web/views.js'
 
@@ -64,14 +67,14 @@ test('Timeline reads only usage from recorded Codex bindings and resumes at a co
 test('Context keeps one Main trace and separates replacements and same-name members across Playbooks', () => {
   const groups = [
     { playbook: 'a', main: 'main', events: [binding('old'), binding('old'), binding('new')] },
-    { playbook: 'b', main: 'main', events: [binding('two')] },
+    { playbook: 'b', main: 'main', events: [binding('two', 'editor', 'claude'), binding('empty')] },
   ]
   const label = (g, id) => g.playbook + '/' + id
+  const samples = Object.fromEntries(
+    ['root', 'old', 'new', 'two'].map((id) => [id, [{ time: 10, used: 50 }]]),
+  )
   const series = (person) =>
-    contextSeries(groups, label, 'root', { root: [], old: [], new: [] }, person).map((s) => [
-      s.name,
-      s.session,
-    ])
+    contextSeries(groups, label, 'root', samples, person).map((s) => [s.name, s.session])
   assert.deepEqual(series(), [
     ['Main', 'root'],
     ['a/editor', 'old'],
@@ -83,6 +86,7 @@ test('Context keeps one Main trace and separates replacements and same-name memb
     ['a/editor', 'new'],
   ])
   assert.deepEqual(series('b/main'), [['Main', 'root']])
+  assert.deepEqual(series('dsh/empty'), [])
   assert.deepEqual(contextSeries(groups, label, 'root', undefined), [])
 })
 
@@ -160,7 +164,7 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
   }
   const events = [
     { type: 'playbook.opened', time: stamp(1), codexHomeId: homeId(first) },
-    { ...binding(child, 'editor', 'codex-app-server'), codexHomeId: homeId(second) },
+    { ...binding(child, 'editor', 'acp'), harnessType: 'codex', codexHomeId: homeId(second) },
     { ...binding(unknown, 'other', 'codex-app-server'), codexHomeId: second },
   ]
   const readContext = codexContext(homes)
@@ -170,4 +174,85 @@ test('Inspector resolves journal home IDs against configured Codex homes only', 
   assert.equal(context[unknown], undefined)
   assert.ok(!JSON.stringify(context).includes(root))
   assert.equal((await readContext(mainInOtherHome, events))[mainInOtherHome]?.[0]?.used, 222)
+  assert.deepEqual(await readContext(undefined, events), { [child]: context[child] })
+})
+
+test('Claude usage includes cached prompt tokens and keeps native subagent lookup scoped to its Main', async (t) => {
+  const projects = await mkdtemp(join(tmpdir(), 'claude-context-'))
+  t.after(() => rm(projects, { recursive: true, force: true }))
+  const [main, other, standalone] = [randomUUID(), randomUUID(), randomUUID()]
+  const child = 'a1122334455667788'
+  const project = join(projects, 'project')
+  const subagents = (id) => join(project, id, 'subagents')
+  for (const id of [main, other]) await mkdir(subagents(id), { recursive: true })
+  const usage = (n, input, extra = {}) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: stamp(n),
+      message: { usage: { input_tokens: input, output_tokens: 3, ...extra }, content: 'private' },
+    }) + '\n'
+  await writeFile(
+    join(project, main + '.jsonl'),
+    usage(0, 777) +
+      usage(4, 8, {
+        cache_creation_input_tokens: 20,
+        cache_read_input_tokens: 100,
+      }) +
+      usage(5, -1),
+  )
+  await writeFile(join(project, other + '.jsonl'), usage(4, 900))
+  await writeFile(join(project, standalone + '.jsonl'), usage(4, 50))
+  await writeFile(join(subagents(main), 'agent-' + child + '.jsonl'), usage(4, 30))
+  await writeFile(join(subagents(other), 'agent-' + child + '.jsonl'), usage(4, 900))
+  const events = [
+    { time: stamp(1) },
+    binding(child, 'editor', 'claude'),
+    { ...binding(standalone, 'reviewer', 'acp'), harnessType: 'claude' },
+  ]
+  const read = claudeContext(projects)
+  assert.deepEqual(await read(main, events), {
+    [main]: [{ time: Date.parse(stamp(4)), used: 131 }],
+    [child]: [{ time: Date.parse(stamp(4)), used: 33 }],
+    [standalone]: [{ time: Date.parse(stamp(4)), used: 53 }],
+  })
+  assert.deepEqual(await read(undefined, events), {
+    [standalone]: [{ time: Date.parse(stamp(4)), used: 53 }],
+  })
+})
+
+test('DSH reads complete batches across refreshes and resolves members under another host', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-context-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const main = 'session-' + randomUUID()
+  const child = randomUUID()
+  const folder = (id) => join(home, 'sessions', 'project', id)
+  for (const id of [main, child]) await mkdir(folder(id), { recursive: true })
+  const frame = (log) => zstdCompressSync(log, { params: { [constants.ZSTD_c_checksumFlag]: 1 } })
+  const message = (n, usage) =>
+    JSON.stringify({ type: 'assistant/message', time: Date.parse(stamp(n)), data: { usage } }) + '\n'
+  const window = JSON.stringify({ type: 'request/context', data: { contextWindow: 1000 } }) + '\n'
+  const file = join(folder(main), 'session.v4.jsonl.zstd')
+  const next = frame(
+    message(5, { inputTokens: 40, outputTokens: 5, cacheReadTokens: 10, reasoningTokens: 2 }),
+  )
+  await writeFile(
+    file,
+    Buffer.concat([
+      frame(window),
+      frame(message(0, { totalTokens: 10 }) + message(2, { totalTokens: 20 })),
+      next.subarray(0, -1),
+    ]),
+  )
+  await writeFile(join(folder(child), 'session.v3.jsonl'), message(4, { totalTokens: 42 }))
+  const events = [{ time: stamp(1) }, { ...binding(child, 'editor', 'acp'), harnessType: 'dsh' }]
+  const read = dshContext(home)
+  const first = { time: Date.parse(stamp(2)), used: 20, window: 1000 }
+  assert.deepEqual((await read(main, events))[main], [first])
+  await appendFile(file, next.subarray(-1))
+  const updated = await read(main, events)
+  assert.deepEqual(updated[main], [first, { time: Date.parse(stamp(5)), used: 55, window: 1000 }])
+  assert.deepEqual(await read(main, events), updated)
+  assert.deepEqual(await read(undefined, events), {
+    [child]: [{ time: Date.parse(stamp(4)), used: 42, window: undefined }],
+  })
 })

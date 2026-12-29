@@ -98,9 +98,13 @@ teamwork tail <thread-id>
 
 ### 上下文使用
 
-在有 Codex 记录的 Timeline 中，Inspector 在启动时加载当前目录及[具名 Harness](harness.md#角色配置) 的 Codex Home，按主线程与成员绑定记录的目录标识读取对应 `sessions` 下的 rollout。如果记录的目录中没有 Main 的采样，Inspector 会按 Main 线程 ID 在其余已配置的 Codex Home 中查找。以 `token_count` 中的 `last_token_usage.total_tokens` 为样本，显示最新用量和可用时的窗口占比。只在内存保留时间、计数和窗口大小，原始对话不会写入 Teamwork 或传给浏览器。
+**Context usage** 展示主会话和已绑定成员的用量。Inspector 按各会话的 Harness 读取本地采样，主会话和成员可以来自不同 Harness。面板会提示当前选择或时间范围缺少样本。主会话跨团队共享，成员替换会话后另起曲线。
 
-Main 跨团队共享。替换成员会话后另起曲线。缺样时留空，下降本身不能证明发生过压缩。没有相应用量样本的会话仍可查看活动。
+- Codex 从已配置的 Codex Home 读取 rollout 的 `token_count`，用 `last_token_usage.total_tokens` 作为用量，有窗口大小时同时显示占比。主会话缺样时会在其余已配置的 Codex Home 中查找。
+- Claude Code 从 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）的会话 transcript 读取 assistant 用量，合计输入、缓存创建、缓存读取和输出 token。原生成员从主会话对应的 `subagents` 目录读取。Claude transcript 没有窗口大小时仅显示 token 数。
+- DSH 从 `DSH_HOME`（默认 `~/.dsh`）下的版本化 JSONL 会话日志读取 `assistant/message` 的单次调用用量和 `request/context` 的窗口大小，支持 Zstandard 压缩。
+
+Inspector 只缓存和返回时间、用量及可用的窗口大小。曲线下降本身不能证明发生过压缩。
 
 ## Leader 与人类输入
 

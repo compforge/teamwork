@@ -52,8 +52,12 @@ async function readTitle(file: string, id: string, prior?: Snapshot): Promise<Sn
   }
 }
 
-export function claudeSessionNames(home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {
-  const projects = join(home, 'projects')
+export function claudeProjects(home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {
+  return join(home, 'projects')
+}
+
+export function claudeSessionNames(home?: string) {
+  const projects = claudeProjects(home)
   const cache = new Map<string, Snapshot>()
   return async (ids: Set<string>) => {
     const names = new Map<string, string>()
