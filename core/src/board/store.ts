@@ -1,6 +1,7 @@
 import type { SessionRef } from '../runtime/session.js'
 import { initialStatus } from '../runtime/member.js'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from 'node:fs'
+import { lstat, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -54,6 +55,33 @@ function directory(...ids: string[]) {
 
 function artifactRoot(scope: HostSessionRef, playbook: string) {
   return join(directory(scope.harness, scope.session, playbook), 'artifacts')
+}
+
+/** @spec The Inspector lists current files independently of message history and never follows links.
+ * @case id=unposted,desc=a member adds a file without posting,expect=the next listing includes its relative path and size
+ * @link docs/observation.md#查看-board
+ */
+export async function readBoardArtifacts(harness: string, session: string, playbook: string) {
+  const root = artifactRoot({ harness, session }, playbook)
+  if (!existsSync(join(directory(harness, session, playbook), 'board.sqlite')))
+    throw new Error('No saved Board')
+  const files: { path: string; size: number }[] = []
+  async function visit(path: string) {
+    const absolute = join(root, path)
+    try {
+      const stat = await lstat(absolute)
+      if (stat.isFile() && path) files.push({ path, size: stat.size })
+      if (!stat.isDirectory()) return
+      for (const name of await readdir(absolute)) {
+        await visit(path ? path + '/' + name : name)
+      }
+    } catch (error) {
+      // The directory is lazy and an entry may disappear between listing and stat.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  await visit('')
+  return files.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 function open(scope: HostSessionRef | undefined, playbook: string, readOnly: boolean) {

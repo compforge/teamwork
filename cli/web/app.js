@@ -1,6 +1,6 @@
 import { $, button, el, small, date, table, unique, options, panel } from './ui.js'
 import { playbooks, totals, project, sessionFeed } from './session.js'
-import { current, rememberMember } from './feed.js'
+import { current, rememberBoard } from './feed.js'
 import { overview, graph, timeline } from './views.js'
 
 const playbook = $('#playbook'),
@@ -300,15 +300,16 @@ function render() {
 function sessionPath(row) {
   return row.harness + '/' + encodeURIComponent(row.session)
 }
+function boardNames(row) {
+  const names = row.boards.filter((b) => !b.unavailable).map((b) => b.playbook)
+  if (filter && !playbooks(row).includes(filter)) filter = ''
+  return names.filter((name) => !filter || name === filter).sort()
+}
+
 async function load(row) {
   const session = sessionPath(row)
-  const boards = row.boards.filter((b) => !b.unavailable)
   if (page === 'Board') {
-    if (!playbooks(row).includes(filter)) filter = ''
-    const names = boards
-      .map((b) => b.playbook)
-      .filter((name) => !filter || name === filter)
-      .sort()
+    const names = boardNames(row)
     if (!names.length) return row
     const filters = {
       sender: pending?.participant ?? participant.value,
@@ -325,6 +326,7 @@ async function load(row) {
     })
     return { ...row, path, read, board: await read() }
   }
+  const boards = row.boards.filter((b) => !b.unavailable)
   const params = new URLSearchParams()
   for (const b of boards) params.append('board', b.playbook)
   const journal =
@@ -363,7 +365,20 @@ async function refresh(navigate = false, filtering = false) {
       selected && catalog.find((r) => r.harness === selected.harness && r.session === selected.session)
     if (selected && !row) notice = 'The requested session is unavailable.'
     selected = row
-    const version = JSON.stringify(row ?? catalog)
+    // File edits do not advance the Board's SQLite timestamp. Poll only the visible teams.
+    const artifacts =
+      row && page === 'Board'
+        ? await Promise.all(
+            boardNames(row).map(async (playbook) => ({
+              playbook,
+              files: await get(
+                'artifacts/' + sessionPath(row) + '/' + encodeURIComponent(playbook),
+              ).catch(() => null),
+            })),
+          )
+        : undefined
+    if (id !== revision) return
+    const version = JSON.stringify([row ?? catalog, artifacts])
     const context =
       page === 'Timeline' && row?.harness === 'codex' && row.recorded
         ? await get('context/' + sessionPath(row)).catch(() => ({}))
@@ -383,7 +398,7 @@ async function refresh(navigate = false, filtering = false) {
     if (row && (version !== stamp || !detail || page === 'Board' || !detail.events)) {
       const next = await load(row)
       if (id !== revision) return
-      detail = next
+      detail = { ...next, artifacts }
     }
     if (row) detail.context = context
     contextStamp = usageStamp
@@ -397,7 +412,7 @@ async function refresh(navigate = false, filtering = false) {
     ]
       .filter(Boolean)
       .join(' ')
-    const restore = !navigate && page === 'Board' ? rememberMember() : undefined
+    const restore = !navigate && page === 'Board' ? rememberBoard() : undefined
     render()
     restore?.()
     if (navigate) {

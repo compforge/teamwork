@@ -9,6 +9,7 @@ import {
   listBoards,
   readBoardActivity,
   readBoardCounts,
+  readBoardArtifacts,
   readBoardPage,
   readEvents,
   sessions,
@@ -166,7 +167,9 @@ export async function inspect(harnesses: string[], session?: string) {
       const [resource, harness, id, team, extra] = route.split('/')
       if (!harness || !harnesses.includes(harness) || !id || extra !== undefined) return deny()
       const main = decodeURIComponent(id)
-      if (resource === 'boards' || resource === 'activity') {
+      if (resource === 'artifacts' && team) {
+        res.end(JSON.stringify(await readBoardArtifacts(harness, main, decodeURIComponent(team))))
+      } else if (resource === 'boards' || resource === 'activity') {
         if (!team) return deny()
         const playbook = decodeURIComponent(team)
         const result =

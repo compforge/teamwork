@@ -82,6 +82,7 @@ export type { Goal } from './board/index.js'
 export {
   readBoard,
   readBoardCounts,
+  readBoardArtifacts,
   readStoredMessages,
   readBoardActivity,
   readBoardPage,
