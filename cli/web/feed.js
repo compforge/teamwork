@@ -149,12 +149,12 @@ function memberRow(board, m, openTime, openProgress) {
   const address = el('div', 'member-address', ...(board.multi ? [team(m.playbook)] : []), name)
   const state = el('span', 'badge ' + (m.phase === 'idle' ? 'quiet' : ''), m.phase)
   if (m.pending) state.append(' · ' + m.pending + ' pending')
-  const preview = m.progress ? progressLink(m, openProgress) : small('—')
+  const preview = m.progress ? [progressLink(m, openProgress)] : []
   const card = memberDetails(m, openProgress)
   const more = el('button', 'member-more', '···')
   more.popoverTargetElement = card
   more.setAttribute('aria-label', 'Details for ' + m.identity)
-  const row = el('div', 'member-row', address, state, preview, more, card)
+  const row = el('div', 'member-row', address, state, more, ...preview, card)
   row.dataset.member = m.identity
   let timer
   card.onbeforetoggle = () => clearTimeout(timer)
@@ -181,17 +181,30 @@ function memberRow(board, m, openTime, openProgress) {
 }
 
 // Live updates rebuild the Board. Follow the same member across reordering and multi-Board views.
-export function rememberMember() {
+export function rememberBoard() {
+  const offsets = ['.members', '.goals', '.artifacts'].map((selector) => [
+    selector,
+    $(selector)?.scrollTop,
+  ])
+  const restoreMember = rememberMember()
+  return () => {
+    for (const [selector, top] of offsets) {
+      const panel = $(selector)
+      if (panel && top) panel.scrollTop = top
+    }
+    restoreMember?.()
+  }
+}
+
+function rememberMember() {
   const card = $('.member-details:popover-open')
   if (!card) return
   const row = card.parentElement
   const focus = row.contains(document.activeElement) ? document.activeElement : undefined
   const scroll = card.scrollTop
-  const listScroll = row.parentElement.scrollTop
   return () => {
     const next = $('.member-row[data-member="' + CSS.escape(row.dataset.member) + '"]')
     if (!next) return
-    next.parentElement.scrollTop = listScroll
     const details = next.querySelector('.member-details')
     details.showPopover()
     placeCard(next, details)
@@ -205,14 +218,58 @@ export function rememberMember() {
   }
 }
 
+function fileSize(bytes) {
+  if (bytes === undefined) return 'Unavailable'
+  if (bytes < 1024) return bytes + ' B'
+  const unit = Math.min(3, Math.floor(Math.log(bytes) / Math.log(1024)))
+  return Number((bytes / 1024 ** unit).toFixed(1)) + ' ' + ['B', 'KB', 'MB', 'GB'][unit]
+}
+
+function fileCard(playbook, path, size) {
+  const split = path.lastIndexOf('/')
+  const name = path.slice(split + 1)
+  const extension = name.match(/^.+\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() ?? 'FILE'
+  const icon = el('span', 'file-icon', extension)
+  icon.dataset.type = extension
+  const label = el('bdi', 'file-name', name)
+  const meta = el('div', 'file-meta', small(fileSize(size)))
+  if (split >= 0) meta.append(el('bdi', 'file-folder', path.slice(0, split) + '/'))
+  const card = el('div', 'file-card', icon, el('div', 'file-info', label, meta))
+  card.title = path
+  card.dataset.file = playbook + '/' + path
+  return card
+}
+
+function artifactPanel(groups, multi) {
+  const count = groups.reduce((sum, group) => sum + (group.files?.length ?? 0), 0)
+  const panel = el('section', 'panel artifacts', el('h2', '', 'Artifacts · ' + count))
+  for (const { playbook, files } of groups) {
+    if (files?.length === 0) continue
+    if (multi) panel.append(team(playbook))
+    if (!files) panel.append(small('Unable to list files.'))
+    else for (const file of files) panel.append(fileCard(playbook, file.path, file.size))
+  }
+  if (panel.childElementCount === 1) panel.append(small('No shared files.'))
+  return panel
+}
+
 // @spec A Board spans runs. Filtering or exporting messages leaves members and open goals intact.
 // @link docs/observation.md#查看-board
-export function current({ board, path, read, controls, openTime, openProgress, conversation }) {
+export function current({
+  board,
+  artifacts,
+  path,
+  read,
+  controls,
+  openTime,
+  openProgress,
+  conversation,
+}) {
   const members = el('section', 'panel members', el('h2', '', 'Members · ' + board.members.length))
   members.onscroll = repositionMember
   for (const m of board.members) members.append(memberRow(board, m, openTime, openProgress))
   if (!board.members.length) members.append(small('No members.'))
-  const goals = el('section', 'panel', el('h2', '', 'Goals · ' + board.goals.length))
+  const goals = el('section', 'panel goals', el('h2', '', 'Goals · ' + board.goals.length))
   if (!board.goals.length) goals.append(small('No open goals.'))
   else
     goals.append(
@@ -230,18 +287,27 @@ export function current({ board, path, read, controls, openTime, openProgress, c
       ),
     )
   const count = board.matched === board.total ? board.total : board.matched + ' of ' + board.total
-  $('#board').append(el('div', 'zones', members, goals), el('h2', '', 'Messages · ' + count))
+  const files = artifactPanel(artifacts, board.multi)
+  $('#board').append(members, el('aside', 'resources', goals, files))
   controls([], board.senders, board.topics, 'All topics', 'All senders')
   const roles = $('#role')
   options(roles, [['', 'All roles'], ...board.roles.map((name) => [name, name])], roles.value)
   $('#download').disabled = !board.matched
   $('#download').onclick = () => download(board, read)
+  const title = 'Messages · ' + count
   if (!board.matched) {
-    $('#content').replaceChildren(small(board.total ? 'No matching messages.' : 'No messages yet.'))
+    $('#content').replaceChildren(
+      el(
+        'section',
+        'panel conversation',
+        el('h2', '', title),
+        small(board.total ? 'No matching messages.' : 'No messages yet.'),
+      ),
+    )
     return
   }
   if (conversation?.path !== path) conversation = feed(path, read, openTime)
-  conversation.update(board)
+  conversation.update(board, title, artifacts)
   return conversation
 }
 
@@ -284,7 +350,7 @@ function messageHeader(post, toggle) {
   return header
 }
 
-function message(board, post, openTime) {
+function message(board, post, openTime, sizes) {
   const timeline = button('Timeline →', () => openTime(board, post.id))
   const details = el(
     'div',
@@ -346,8 +412,12 @@ function message(board, post, openTime) {
   })
   expand.setAttribute('aria-expanded', 'false')
   content.append(body, expand)
-  for (const path of post.artifacts ?? [])
-    content.append(el('div', 'row', small('Artifact'), el('code', 'inline', path)))
+  if (post.artifacts?.length) {
+    const attachments = el('div', 'attachments')
+    for (const path of post.artifacts)
+      attachments.append(fileCard(board.playbook, path, sizes.get(board.playbook + '/' + path)))
+    content.append(attachments)
+  }
   const avatar = el('span', 'avatar', post.sender[0].toUpperCase())
   avatar.setAttribute('aria-hidden', 'true')
   const article = el('article', '', avatar, content)
@@ -370,7 +440,9 @@ function feed(path, read, openTime) {
   list.setAttribute('aria-label', 'Board messages')
   const jump = button('Jump to latest ↓', follow, 'jump')
   jump.hidden = true
-  const panel = el('section', 'panel conversation', list, jump)
+  const heading = el('h2', '')
+  const panel = el('section', 'panel conversation', heading, list, jump)
+  const sizes = new Map()
   $('#content').replaceChildren(panel)
   let before,
     latest,
@@ -382,6 +454,7 @@ function feed(path, read, openTime) {
         { harness: page.harness, session: page.session, playbook: post.playbook ?? page.playbook },
         post,
         openTime,
+        sizes,
       ),
     )
     if (prepend) older.after(...articles)
@@ -453,7 +526,14 @@ function feed(path, read, openTime) {
       if (!latest.multi && !$('#tools').contains(document.activeElement))
         panel.scrollIntoView({ block: 'nearest' })
     },
-    update(page) {
+    update(page, title, groups) {
+      heading.textContent = title
+      sizes.clear()
+      for (const { playbook, files } of groups)
+        for (const file of files ?? []) sizes.set(playbook + '/' + file.path, file.size)
+      // Older posts stay mounted while files change independently of the message cursor.
+      for (const card of list.querySelectorAll('.file-card'))
+        card.querySelector('small').textContent = fileSize(sizes.get(card.dataset.file))
       latest = page
       const added = latest.matched - displayed
       if (!displayed || (added && atBottom())) follow()

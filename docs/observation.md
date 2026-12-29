@@ -28,11 +28,14 @@ Playbook 会话沿用主会话 ID。首页和 `teamwork sessions` 按宿主与�
 
 ## 查看 Board
 
+宽屏下左栏显示成员，中间的消息列表占据最大宽度，右栏从上到下显示目标和共享文件。窄屏下优先显示消息。
+
 **All Playbooks** 合并展示各队数据，点击 Playbook 标签聚焦一个团队。合并只发生在 Inspector，成员的工具访问仍限定在自己的 Board。
 
 - **Members** 每位成员一行，展示地址、阶段、待处理数和最近进度。悬停、键盘聚焦或点击 **···** 查看完整身份、运行配置、活动时间、条件和进度详情。点击成员名跳到 Timeline，点击进度预览阅读原帖，点击详情中的 **History** 查看该成员在本 Board 的历史汇报。刚排队的成员可能尚未加入。
 - **Goals** 按创建时间列出未完成目标。在 Timeline 选择 **Goals**，按目标 ID 对照 `board.goal_added`、`board.goal_updated` 和 `board.goal_completed` 中的各版内容。
-- **Messages** 从最新 20 条开始，底部最新。上滑加载更早消息，**Jump to latest** 返回最新。箭头显示显式收件人，订阅者可能不在箭头中。点击主题筛选，**Reply to** 跳到已加载的原文，时间旁的菜单可查看类型、角色、任务和完整 ID。
+- **Artifacts** 列出本队当前共享的普通文件，包括尚未被消息引用的文件。Inspector 只读取相对路径和大小，跳过符号链接。多队视图按 Playbook 区分同名文件。
+- **Messages** 从最新 20 条开始，底部最新。上滑加载更早消息，**Jump to latest** 返回最新。箭头显示显式收件人，订阅者可能不在箭头中。点击主题筛选，**Reply to** 跳到已加载的原文，时间旁的菜单可查看类型、角色、任务和完整 ID。消息下方的附件卡片显示原引用和当前文件大小。文件移走或无法访问时，卡片保留原引用并显示 **Unavailable**。
 
 按 `developer@api` 筛选单个发送者，按 `developer` 筛选发布时担任该角色的成员。跨团队视图使用 `patch-review/developer/api` 和 `patch-review/developer`。也可以按类型、主题或全文搜索。筛选只作用于消息。**Export messages (.md)** 导出全部匹配正文，包含尚未加载的页面。
 

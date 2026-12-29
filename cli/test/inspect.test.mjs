@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -690,6 +690,26 @@ test(
     assert.deepEqual(board.goals, current.goals)
     assert.deepEqual(board.members, current.members)
     assert.equal(board.history, undefined)
+
+    const root = second.board.artifactRoot
+    const files = async () => (await get('artifacts/codex/thread/patch-review')).json()
+    assert.deepEqual(await files(), [{ path: 'lights.md', size: 12 }])
+    assert.deepEqual(await (await get('artifacts/codex/thread/gallery')).json(), [])
+    assert.deepEqual(await (await get('artifacts/dsh/thread/patch-review')).json(), [])
+    assert.equal((await get('artifacts/codex/thread/..%2Fgallery')).status, 404)
+    assert.equal((await get('artifacts/codex/thread/patch-review/lights.md')).status, 404)
+    await mkdir(join(root, 'reports'))
+    await symlink(cwd, join(root, 'outside'))
+    await symlink(join(root, 'lights.md'), join(root, 'linked.md'))
+    await writeFile(join(root, 'reports', 'draft.txt'), '灯')
+    await writeFile(join(root, 'lights.md'), 'updated')
+    assert.deepEqual(await files(), [
+      { path: 'lights.md', size: 7 },
+      { path: 'reports/draft.txt', size: 3 },
+    ])
+    await rm(join(root, 'lights.md'))
+    assert.deepEqual(await files(), [{ path: 'reports/draft.txt', size: 3 }])
+
     const activity = await (await get('activity/codex/thread/patch-review')).json()
     assert.equal(activity.history.length, history.length)
     assert.doesNotMatch(JSON.stringify(activity), /Summer|Lighting checked|Gallery A/)
