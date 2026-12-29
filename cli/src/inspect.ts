@@ -1,5 +1,7 @@
 import { inspectorAssets } from './assets.js'
+import { claudeContext } from './claude-context.js'
 import { claudeSessionNames } from './claude-names.js'
+import { dshContext } from './dsh-context.js'
 import { codexSessionNames } from './codex-names.js'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -133,9 +135,16 @@ export async function sessionCatalog(harnesses: string[]) {
   return { list, homes }
 }
 
+/**
+ * @spec A session's host selects its Main usage reader. Member bindings can select readers from other hosts.
+ * @case id=mixed-context,desc=a Claude Main binds a Codex ACP member,expect=the Timeline can draw both traces
+ * @link docs/observation.md#上下文使用
+ */
 export async function inspect(harnesses: string[], session?: string) {
   const { list, homes } = await sessionCatalog(harnesses)
-  const context = codexContext(homes)
+  const readCodexContext = codexContext(homes.size ? homes : await codexHomes())
+  const readClaudeContext = claudeContext()
+  const readDshContext = dshContext()
   const prefix = '/' + randomUUID() + '/'
   const assets = await inspectorAssets()
   const server = createServer(async (req, res) => {
@@ -178,9 +187,14 @@ export async function inspect(harnesses: string[], session?: string) {
             : readBoardActivity(harness, main, playbook)
         res.end(JSON.stringify(result))
       } else if (team !== undefined) return deny()
-      else if (resource === 'context' && harness === 'codex') {
+      else if (resource === 'context') {
         const { events } = await readEvents(harness, main)
-        res.end(JSON.stringify(await context(main, events)))
+        const [codex, claude, dsh] = await Promise.all([
+          readCodexContext(harness === 'codex' ? main : undefined, events),
+          readClaudeContext(harness === 'claude' ? main : undefined, events),
+          readDshContext(harness === 'dsh' ? main : undefined, events),
+        ])
+        res.end(JSON.stringify({ ...codex, ...claude, ...dsh }))
       } else if (resource === 'events') {
         const data = await readEvents(harness, main)
         // Saved publications open on the Board. Keep journal-only messages readable here.

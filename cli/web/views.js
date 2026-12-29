@@ -504,21 +504,18 @@ export function contextSeries(groups, label, main, context, person) {
   if (!context) return []
   const lines = []
   const points = (id) => (Object.hasOwn(context, id) ? context[id] : [])
-  if (!person || groups.some((g) => label(g, g.main) === person))
-    lines.push({ name: 'Main', session: main, points: points(main) })
+  const mainSamples = points(main)
+  if (mainSamples.length && (!person || groups.some((g) => label(g, g.main) === person)))
+    lines.push({ name: 'Main', session: main, points: mainSamples })
   for (const g of groups) {
     const seen = new Set()
     for (const e of g.events) {
-      if (
-        e.type !== 'member.bound' ||
-        (e.backend !== 'codex-app-server' && e.backend !== 'codex') ||
-        !e.session ||
-        seen.has(e.session)
-      )
-        continue
+      if (e.type !== 'member.bound' || !e.session || seen.has(e.session)) continue
       seen.add(e.session)
       const name = label(g, e.role)
-      if (!person || name === person) lines.push({ name, session: e.session, points: points(e.session) })
+      const samples = points(e.session)
+      if (samples.length && (!person || name === person))
+        lines.push({ name, session: e.session, points: samples })
     }
   }
   return lines
@@ -566,13 +563,15 @@ export function contextRows(lines, { from, to }) {
 }
 
 function contextChart(lines, range) {
-  $('#usage').hidden = !lines.length
   const plot = $('#usage .plot')
   plot.replaceChildren()
-  if (!lines.length) return
+  if (!lines.length) {
+    plot.append(small('No context usage samples for this selection.'))
+    return
+  }
   const { rows, peak } = contextRows(lines, range)
   if (!rows.size) {
-    plot.append(small('No local Codex samples in this range.'))
+    plot.append(small('No context usage samples in this time range.'))
     return
   }
   const { scale, axis } = timeAxis(range.from, range.to)

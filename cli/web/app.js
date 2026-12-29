@@ -380,7 +380,7 @@ async function refresh(navigate = false, filtering = false) {
     if (id !== revision) return
     const version = JSON.stringify([row ?? catalog, artifacts])
     const context =
-      page === 'Timeline' && row?.harness === 'codex' && row.recorded
+      page === 'Timeline' && row?.recorded
         ? await get('context/' + sessionPath(row)).catch(() => ({}))
         : undefined
     if (id !== revision) return

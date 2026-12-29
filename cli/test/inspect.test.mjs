@@ -470,7 +470,7 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
   assert.equal(other.name, undefined)
   assert.deepEqual(playbooks(other), ['studio'])
   assert.equal((await (await get('events/claude/thread')).json()).runs[0].playbook, 'studio')
-  assert.equal((await get('context/claude/thread')).status, 404)
+  assert.equal((await get('context/claude/absent')).status, 404)
   assert.equal((await get('events/unknown/thread')).status, 404)
   const listed = run('sessions', '--harness', 'claude')
   assert.equal(listed.status, 0, listed.stderr)
@@ -502,6 +502,22 @@ test('CLI and the loopback inspector share the same live history', { timeout: 10
       '{"type":"custom-title","sessionId":"another","customTitle":"wrong title"}\n',
   )
   assert.equal(await title(), 'Gallery design')
+  const sampledAt = new Date(Date.parse(launch.time) + 1000).toISOString()
+  await appendFile(
+    file,
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: sampledAt,
+      message: {
+        usage: { input_tokens: 5, output_tokens: 3, cache_read_input_tokens: 12 },
+        content: 'private text',
+      },
+    }) + '\n',
+  )
+  assert.deepEqual(await (await get('context/claude/thread')).json(), {
+    thread: [{ time: Date.parse(sampledAt), used: 20 }],
+  })
+  assert.deepEqual(await (await get('context/codex/thread')).json(), {})
   await appendFile(file, rename)
   assert.equal(await title(), 'Gallery design')
   await appendFile(file, '\n' + auto('Updated draft'))
