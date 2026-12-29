@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { PlaybookError } from '../errors.js'
+import { checkArtifacts } from './artifacts.js'
 import { createMessage, prepareMessage, type Message, type MessageInput } from './message.js'
 import { required, type Playbook, type Role } from '../loader/index.js'
 import type { PlaybookSessionStore } from './store.js'
@@ -66,6 +67,10 @@ export class Board {
     ) => void,
   ) {
     this.maxGoals = playbook.config.maxGoals ?? 5
+  }
+
+  get artifactRoot() {
+    return this.store.artifactRoot
   }
 
   reviewMembers(id: string) {
@@ -156,6 +161,7 @@ export class Board {
   publish(id: string, input: MessageInput, activeTask?: string) {
     this.role(id)
     const draft = prepareMessage(id, input, (ref) => this.store.read(ref), activeTask)
+    if (draft.artifacts) checkArtifacts(this.artifactRoot, draft.artifacts)
     const implicit = !!input.replyTo && input.receivers === undefined
     if (implicit && this.store.removedSince(draft.receivers[0]!, input.replyTo!))
       throw new Error('Original sender was removed. Specify a current receiver.')

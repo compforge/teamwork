@@ -15,7 +15,10 @@ export interface BoardQuery {
   after?: string
   limit?: number
 }
-export type MessagePreview = Pick<Message, 'id' | 'sender' | 'createdAt' | 'kind' | 'topic'> & {
+export type MessagePreview = Pick<
+  Message,
+  'id' | 'sender' | 'createdAt' | 'kind' | 'topic' | 'artifacts'
+> & {
   preview: string
 }
 
@@ -54,7 +57,8 @@ export function operation(payload: unknown): BoardOperation {
     delete op.activationId
   }
   if (op.action === 'publish') {
-    const post = op.detail as Pick<Message, 'receivers'>
+    const post = op.detail as Message
+    Object.freeze(post.artifacts)
     Object.freeze(post.receivers)
     Object.freeze(post)
   }
@@ -67,7 +71,7 @@ export function readPost(db: DatabaseSync, id: string) {
   return operation(row.payload).detail as Message
 }
 
-type MessageRow = MessagePreview & { seq: number }
+type MessageRow = Omit<MessagePreview, 'artifacts'> & { seq: number; refs: string | null }
 const filters = ['sender', 'role', 'topic', 'kind'] as const
 export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   if (
@@ -122,7 +126,8 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
     const where = anchor === undefined ? '' : ascending ? ' AND seq>?' : ' AND seq<?'
     const order = ascending ? ' ASC' : ' DESC'
     const cap = needle ? '' : ' LIMIT ' + (limit + 1)
-    const statement = db.prepare(`SELECT seq,id,sender,kind,topic,createdAt,preview${detail}
+    const statement = db.prepare(`SELECT seq,id,sender,kind,topic,createdAt,preview,
+      json_extract(activity,'$.detail.artifacts') AS refs${detail}
       ${from}${where} ORDER BY seq${order}${cap}`)
     for (const { body, ...row } of statement.iterate(
       ...params,
@@ -169,14 +174,21 @@ export function selectPosts(db: DatabaseSync, options: BoardQuery) {
   function previews() {
     const messages: MessagePreview[] = []
     let remaining = 8192 - 2
-    for (const { seq, preview, topic, ...meta } of rows) {
+    for (const { seq, preview, topic, refs, ...meta } of rows) {
       if (messages.length === limit) break
       const post = {
         ...meta,
         ...(topic != null && { topic }),
         preview: previewContent(preview),
+        ...(refs && { artifacts: JSON.parse(refs) as string[] }),
       }
-      remaining -= Buffer.byteLength(JSON.stringify(post)) + (messages.length ? 1 : 0)
+      // Large reference lists remain available by ID without blocking the preview cursor.
+      let bytes = Buffer.byteLength(JSON.stringify(post))
+      if (!messages.length && bytes > remaining && refs) {
+        delete post.artifacts
+        bytes = Buffer.byteLength(JSON.stringify(post))
+      }
+      remaining -= bytes + (messages.length ? 1 : 0)
       if (remaining < 0) {
         if (!messages.length) throw new Error('Board message metadata exceeds page budget')
         break

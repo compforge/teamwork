@@ -105,7 +105,11 @@ async function fixture(t, reply, command, providerName = 'spawn', persist = true
 test('DSH wakes an idle leader once for a reply without a wait tool', { timeout: 10000 }, async (t) => {
   const { leader, ctx, model, settle } = await fixture(t, ({ sessionId, turn, call }) => {
     if (sessionId !== 'leader' && turn === 1)
-      return call('post_message', { receivers: ['main'], content: 'Evidence from the developer' })
+      return call('post_message', {
+        receivers: ['main'],
+        content: 'Evidence from the developer',
+        artifacts: ['evidence.txt'],
+      })
   })
   const gate = Promise.withResolvers()
   const stream = model.stream.bind(model)
@@ -125,6 +129,8 @@ test('DSH wakes an idle leader once for a reply without a wait tool', { timeout:
   try {
     assert.equal(leader.status, 'idle')
     const state = await invoke('read_members', { includeInstructions: true })
+    await mkdir(state.artifactRoot)
+    await writeFile(join(state.artifactRoot, 'evidence.txt'), 'sample')
     assert.doesNotMatch(state.instructions, /wait_updates/)
     assert.match(state.instructions, /end this turn/)
   } finally {
@@ -137,6 +143,7 @@ test('DSH wakes an idle leader once for a reply without a wait tool', { timeout:
     (m) => m.source?.kind === 'teamwork' && m.content[0].text.includes('Evidence from the developer'),
   )
   assert.equal(replies.length, 1)
+  assert.match(replies[0].content[0].text, /"artifacts":\["evidence.txt"\]/)
 })
 
 test(

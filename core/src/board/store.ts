@@ -52,6 +52,10 @@ function directory(...ids: string[]) {
   return join(homedir(), '.teamwork', 'sessions', ...ids)
 }
 
+function artifactRoot(scope: HostSessionRef, playbook: string) {
+  return join(directory(scope.harness, scope.session, playbook), 'artifacts')
+}
+
 function open(scope: HostSessionRef | undefined, playbook: string, readOnly: boolean) {
   // Discovery and validation never open a database.
   const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
@@ -167,7 +171,10 @@ export function readStoredMessages(
 
 export function readBoardState(scope: HostSessionRef, name: string) {
   if (!existsSync(join(directory(scope.harness, scope.session, name), 'board.sqlite'))) return
-  return inspect(scope.harness, scope.session, name, (_, board) => board)
+  return inspect(scope.harness, scope.session, name, (_, board) => ({
+    ...board,
+    artifactRoot: artifactRoot(scope, name),
+  }))
 }
 
 export function readBoard(harness: string, session: string, playbook: string): BoardSnapshot {
@@ -191,8 +198,7 @@ export function readBoardActivity(harness: string, session: string, playbook: st
     }
     const history = db
       .prepare(
-        `SELECT coalesce(CASE WHEN posts.kind='progress' THEN json_remove(posts.activity,'$.detail.where')
-           ELSE posts.activity END, operations.payload) AS payload
+        `SELECT coalesce(json_remove(posts.activity,'$.detail.where','$.detail.artifacts'), operations.payload) AS payload
          FROM operations LEFT JOIN posts USING(seq) ORDER BY operations.seq`,
       )
       .all()
@@ -268,6 +274,7 @@ export function listBoards(harness: string, mainSession?: string): BoardInfo[] {
  * @link docs/board.md#持久化与恢复
  */
 export class PlaybookSessionStore {
+  readonly artifactRoot?: string
   private db: DatabaseSync
   sessions = new Map<string, SessionRef>()
   constructor(
@@ -276,6 +283,7 @@ export class PlaybookSessionStore {
     bindingId: string,
   ) {
     this.db = open(scope, playbook, false)
+    if (scope) this.artifactRoot = artifactRoot(scope, playbook)
     try {
       this.db.exec(`BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS board (id INTEGER PRIMARY KEY, activation TEXT, updated TEXT, owner INTEGER, members TEXT);

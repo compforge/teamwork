@@ -4,7 +4,7 @@
 
 ## 定义与作用域
 
-一个 [PlaybookSession](../core/src/runtime/playbook-session.ts) 表示一支团队的协作上下文，包含一块 Board（成员、目标、消息）和各成员的 [Session](../core/src/runtime/session.ts)，其中 `main` 使用宿主已有的 HostSession。普通成员按需创建或恢复会话。多个团队可以共用一个 HostSession，各自保留独立的 Board 和普通成员会话。
+一个 [PlaybookSession](../core/src/runtime/playbook-session.ts) 表示一支团队的协作上下文，包含一块 Board（成员、目标、消息、Artifact）和各成员的 [Session](../core/src/runtime/session.ts)，其中 `main` 使用宿主已有的 HostSession。普通成员按需创建或恢复会话。多个团队可以共用一个 HostSession，各自保留独立的 Board 和普通成员会话。
 
 约定以 `main` 的会话 ID 称呼 PlaybookSession。在存储和查询时，用宿主名称、主会话 ID 和 Playbook 名共同定位团队。首次 `post_message` 或 `write_goal` 直接创建或恢复上下文，无需单独激活。关闭后重新打开仍可延续同一团队，运行期间的工具授权和待处理输入随绑定结束而失效。
 
@@ -43,6 +43,26 @@ Codex Leader 第一次调用 `playbook_list` 或 Board 工具时提供项目绝�
 更新和完成时从 `read_goals` 复制 `playbook` 和 `id`。已完成或不属于该 Board 的 ID 返回 `UNKNOWN_GOAL`。更新保留 ID、创建时间和排列顺序，即使名额已满也可以更新。文本发生变化时刷新 `updatedAt` 并记录新版本。历史保留创建、修改和完成时的内容。
 
 Playbook 根目录配置 `maxGoals` 限制同时打开的目标数，必须是正整数，默认 5。写入目标不会唤醒成员，派发工作要另外发消息。
+
+## Artifacts
+
+用消息写清结论和下一步，已有证据直接引用即可。多人要反复查阅或更新一份材料时，可以把它作为 Artifact 共享。例如，评审者和开发者可以一起维护一份日期边界用例清单。
+
+1. 打开 Board 后，通过 `read_members` 获取本队的 `artifactRoot`。Leader 可用 `read_members({playbook})` 选择团队。已保存的 Board 也可以查询。仅发现 Playbook 定义时没有这个字段。
+2. 用[宿主文件工具](harness.md)在该目录下按需创建目录和文件。每块持久化 Board 的 Artifact 根目录是 `board.sqlite` 旁的 `artifacts/`。普通消息不会创建它。宿主拒绝访问时，在消息中说明限制和已有结论。
+3. 任何类型的消息都可以带 `artifacts`，列出本队已有文件的相对路径。路径用 `/` 分隔，禁止绝对路径、空路径段、`.`、`..`、反斜杠和符号链接。发布时逐段检查，任一引用无效就拒绝整条消息，不分配成员或触发投递。
+
+```js
+post_message({
+  topic: "changes.ready",
+  content: "已覆盖跨日场景，请复核夏令时切换。",
+  artifacts: ["dates/cases.md", "dates/results.json"]
+})
+```
+
+消息保留发布时的路径，投递和导出都不复制文件内容。预览放不下全部引用时，可用 `read_messages({ids: [messageId]})` 查原文。成员根据路径读取当前文件，打开前仍要确认文件在本队目录内。删除文件后原消息仍可查阅。需要核验某个版本时，另行记录固定的版本标识和证据。
+
+文件随 Board 保留，成员移除和宿主重启都不会清理它们。成员通过消息协调写入范围，Teamwork 不对文件加锁。改动本身不会通知其他成员，需要他人行动时再发消息。
 
 ## 消息模型
 

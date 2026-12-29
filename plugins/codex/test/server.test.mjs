@@ -786,6 +786,45 @@ test('human text stays in the active local journal, including idle follow-ups', 
   assert.equal(run.posts, 0)
 })
 
+test('Codex discovers optional Board files and retains message references across restart', async (t) => {
+  const { call, initialGoal, listTools } = await connect(t)
+  const { cwd, playbook } = initialGoal
+  const post = (await listTools()).tools.find((tool) => tool.name === 'post_message')
+  assert.equal(post.inputSchema.properties.artifacts.items.type, 'string')
+  assert.equal(post.inputSchema.required.includes('artifacts'), false)
+  assert.equal((await call('read_members', { cwd, playbook })).artifactRoot, undefined)
+  await call('write_goal', initialGoal)
+  const { artifactRoot } = await call('read_members', { playbook })
+  assert.equal(existsSync(artifactRoot), false)
+  const artifacts = ['review/notes.md']
+  const assignment = { receivers: [playbook + '/developer'], content: 'Check notes', artifacts }
+  await assert.rejects(call('post_message', { ...assignment, artifacts: 'notes.md' }))
+  await assert.rejects(call('post_message', assignment))
+  assert.deepEqual((await call('read_messages')).messages, [])
+  assert.equal((await call('read_members')).members.length, 1)
+  mkdirSync(join(artifactRoot, 'review'), { recursive: true })
+  const file = join(artifactRoot, artifacts[0])
+  writeFileSync(file, 'private draft')
+  const { message } = await call('post_message', assignment)
+  assert.deepEqual(message.artifacts, artifacts)
+  await drain(call)
+  const rpc = readFileSync(join(cwd, 'rpc.log'), 'utf8').trim().split('\n').map(JSON.parse)
+  const input = rpc.find((r) => r.method === 'turn/start').params.input[0].text
+  assert.deepEqual(JSON.parse(input.split('\n').at(-1)).artifacts, artifacts)
+  assert.doesNotMatch(input, /private draft/)
+  const directory = rpc.find((r) => r.id === 'directory')
+  assert.equal(JSON.parse(directory.result.contentItems[0].text).artifactRoot, artifactRoot)
+  await call.restart()
+  const saved = await call('read_members', { cwd, playbook })
+  assert.equal(saved.artifactRoot, artifactRoot)
+  writeFileSync(file, 'revised')
+  assert.deepEqual((await call('read_messages')).messages[0].artifacts, artifacts)
+  assert.deepEqual((await call('read_messages', { ids: [message.id] })).messages, [message])
+  await call('write_goal', initialGoal)
+  assert.equal((await call('read_members')).artifactRoot, saved.artifactRoot)
+  assert.equal(readFileSync(file, 'utf8'), 'revised')
+})
+
 test('the Board survives a Codex process restart with observation off', async (t) => {
   const { call, initialGoal, close } = await connect(t, 'root', false, 'off')
   const first = await call('write_goal', initialGoal)
@@ -949,6 +988,9 @@ test('one Codex Leader directs two teams with identical roles and watches across
     .filter((r) => r.id === 'directory')
     .map((r) => JSON.parse(r.result.contentItems[0].text))
   assert.equal(directories.length, 2)
+  const roots = roster.teams.map((team) => team.artifactRoot)
+  assert.equal(new Set(roots).size, 2)
+  assert.deepEqual(directories.map((d) => d.artifactRoot).sort(), roots.sort())
   for (const d of directories) {
     assert.equal(d.roles.length, 3)
     assert.equal(d.members.length, 2)

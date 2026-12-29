@@ -16,6 +16,7 @@ interface MessageFields {
   readonly task?: string
   readonly replyTo?: string
   readonly content: string
+  readonly artifacts?: readonly string[]
 }
 
 export interface Progress extends MessageFields {
@@ -31,7 +32,7 @@ export interface Answer extends MessageFields {
 }
 export type Message = (MessageFields & { readonly kind: 'message' }) | Progress | Question | Answer
 
-type InputFields = Pick<MessageFields, 'content' | 'topic' | 'task' | 'replyTo'> & {
+type InputFields = Pick<MessageFields, 'content' | 'topic' | 'task' | 'replyTo' | 'artifacts'> & {
   readonly where?: string
   readonly kind?: MessageKind
   readonly receivers?: readonly string[]
@@ -46,6 +47,8 @@ export type MessageInput = InputFields &
 /** Tool schemas describe a flat object. Check the conditional field before routing. */
 export function validateMessageInput(input: InputFields): asserts input is MessageInput {
   required(input.content, 'content')
+  if (input.artifacts !== undefined && !Array.isArray(input.artifacts))
+    throw new Error('Expected an array of Artifact paths')
   if (input.kind !== undefined && !isMessageKind(input.kind)) throw new Error('Invalid message kind')
   if (input.kind === 'answer' && !input.replyTo) throw new Error('An answer requires replyTo')
   if (input.where !== undefined) {
@@ -76,6 +79,7 @@ export function prepareMessage(
     sender,
     content,
     receivers: input.receivers ?? (original ? [original.sender] : []),
+    ...(input.artifacts?.length && { artifacts: Object.freeze([...input.artifacts]) }),
     ...(topic !== undefined && { topic }),
     ...(task !== undefined && { task }),
     ...(replyTo !== undefined && { replyTo }),

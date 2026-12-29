@@ -390,6 +390,7 @@ export class PlaybookSession {
       goal: this.goal,
       maxGoals: this.board.maxGoals,
       maxMembers: this.playbook.config.maxMembers,
+      artifactRoot: this.board.artifactRoot,
       roles: this.roster.roles(),
       members: this.roster.diagnostics(),
     }
@@ -403,6 +404,7 @@ export class PlaybookSession {
     return {
       roles: this.roster.roles(),
       maxMembers: this.playbook.config.maxMembers,
+      artifactRoot: this.board.artifactRoot,
       members: this.board.members(id),
     }
   }

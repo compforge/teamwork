@@ -552,7 +552,10 @@ test(
     first.close()
     const second = new PlaybookSession(playbook, 'Check lighting', host, scope)
     second.board.read('main', message.id)
+    await mkdir(second.board.artifactRoot)
+    await writeFile(join(second.board.artifactRoot, 'lights.md'), 'lamp details')
     const progress = second.sendMessage('main', {
+      artifacts: ['lights.md'],
       kind: 'progress',
       where: 'Gallery A',
       content: 'Lighting checked',
@@ -574,6 +577,9 @@ test(
     const md = run('thread').stdout
     assert.match(md, /main as leader/)
     assert.match(md, /#### where\n\n~~~text\nGallery A/)
+    assert.deepEqual(current.messages[1].artifacts, ['lights.md'])
+    assert.match(md, /#### artifacts[\s\S]*lights\.md/)
+    assert.doesNotMatch(md, /lamp details/)
     assert.equal(current.members[0].progress.where, 'Gallery A')
     assert.match(md, /0 pending · Ready True .*Responsive Unknown/)
     assert.match(md, /Last delivery .*Last activity .*Last progress .*Last reminder /)

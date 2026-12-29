@@ -46,6 +46,8 @@ Client 可通过 `probes` 声明多项只读检查。每项提供 `kind` 和 `pr
 
 普通成员的 Teamwork 工具仅包括 `read_members`、`read_goals`、`read_messages` 和 `post_message`。成员可以委托同队角色，但无权改写目标或切换 Board。文件系统、网络和命令权限取决于执行环境。只使用可信 Playbook、工作区和适配器。
 
+接入 [Artifacts](board.md#artifacts) 时，保留 `read_members` 返回的 `artifactRoot` 和消息中的 `artifacts` 路径。成员用宿主已有的文件工具按需读写。投递消息时只传递引用，不把文件内容注入会话。知道目录路径不会授予访问权限。宿主拒绝读写时，把必要信息写进消息正文。
+
 ## 会话恢复
 
 用户恢复原来的主会话时，宿主根据 Harness、主会话 ID 和 Playbook 名找到[原 Board](board.md#持久化与恢复)。已加入成员的身份可以跨绑定延续。只有收到新工作，才需要尝试连接对应的成员 Session。
@@ -86,6 +88,7 @@ Client 可通过 `probes` 声明多项只读检查。每项提供 `kind` 和 `pr
 - 使用所选 Harness 环境中 PATH 上的 `codex` 和对应的登录与配置。新建线程由 Codex 决定审批策略和 reviewer。恢复时，成员通过同一 App Server 的 `config/read` 读取当前工作目录的 `approval_policy` 和 `approvals_reviewer`，用这两项覆盖线程保存的旧值。
 - 若任一项未设置，成员会创建临时线程，让 Codex 根据项目可信度和管理策略等确定两项实际值，随后取消订阅。临时线程可能初始化 MCP 服务，不绑定 Board、不接收任务。无法确定审批设置时停止恢复。
 - 只支持只读和工作区写入沙箱。Codex 可按配置自动审批。成员拒绝发给客户端的交互式命令、文件与权限审批请求以及 MCP elicitation。不要假定主会话的临时权限会传递给成员。
+- Artifact 目录通常在项目工作区之外。若用户允许写入，且成员使用支持 `[sandbox_workspace_write]` 的配置，可先创建该 Board 的 `artifactRoot`，再将其绝对路径加入成员配置的 `writable_roots`，然后启动成员。授权范围限于该目录，避免开放存放 Board 数据库的上级目录。显式权限配置或托管策略可能覆盖此设置，Leader 的文件权限由主会话单独决定。
 - 启动时禁用继承的 Teamwork Leader 插件。每轮提交前分页检查实际 MCP 工具清单，若仍存在 Leader 工具就停止派发。动态工具调用还会核对 thread ID 与 turn ID。
 - `turn/start` 后跟踪接收与 `turn/completed`，将结果交给 Leader。`turn/steer` 校验预期 turn ID，明确已无活动轮次时允许后续派发。模型增量和工具事件重置静默计数，连续 60 次 30 秒检查均无活动才报告停滞。系统休眠后的一次迟到检查只计一次。关闭时尝试 `turn/interrupt` 并释放进程。
 

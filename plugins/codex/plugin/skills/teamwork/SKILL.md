@@ -39,6 +39,13 @@ directly. Avoid relaying or duplicating work. Address corrections to the
 member with the same task. Use kind question for a question and kind answer
 with replyTo for a response. A reply defaults to the sender and original task.
 
+Keep the update in the message. Reuse existing resources. For an optional
+shared file, get artifactRoot from read_members({playbook}) after opening the
+Board. Use native file tools within host permissions. Create directories
+only as needed. Include relative paths such as `artifacts:["review/notes.md"]`
+in post_message. Files can change. Reopen them for current contents and post
+a message to announce changes. If file access is denied, continue by message.
+
 Resolve blockers and decisions. If no role matches or capacity or execution
 limits prevent delegation, cover the work yourself within your permissions.
 Explain the constraint and preserve independent checks. Your own work cannot
